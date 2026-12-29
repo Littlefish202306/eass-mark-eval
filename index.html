@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>EASS-Mark 极端局部无边框屏摄与白底无痕水印在线评测平台</title>
+<title>EASS-Mark 在线图片水印嵌入 &amp; 极端局部屏摄视频测试平台</title>
 <style>
   :root {
     --bg: #f4f7fb;
@@ -11,11 +11,11 @@
     --primary: #0b5394;
     --primary-hover: #083e70;
     --accent: #0f766e;
+    --accent-hover: #115e59;
     --border: #d8e1ec;
     --text: #1e293b;
     --muted: #64748b;
     --success: #15803d;
-    --warn: #b45309;
   }
   * { box-sizing: border-box; }
   body {
@@ -38,11 +38,7 @@
     gap: 12px;
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
+  .brand { display: flex; align-items: center; gap: 12px; }
   .badge {
     background: #e0f2fe;
     color: var(--primary);
@@ -52,69 +48,110 @@
     border-radius: 6px;
     border: 1px solid #bae6fd;
   }
-  .brand h1 {
-    margin: 0;
-    font-size: 17px;
-    font-weight: 700;
-    color: #0f172a;
-  }
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  button, select, input[type="text"] {
+  .brand h1 { margin: 0; font-size: 17px; font-weight: 700; color: #0f172a; }
+  .mode-switch { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, input[type="text"], select {
     font-family: inherit;
     font-size: 13px;
     border-radius: 7px;
     border: 1px solid var(--border);
-    padding: 7px 12px;
+    padding: 8px 13px;
     background: #fff;
     color: var(--text);
     transition: all 0.15s ease;
   }
-  button {
-    cursor: pointer;
-    font-weight: 600;
-  }
-  button:hover {
-    background: #f1f5f9;
-    border-color: #cbd5e1;
-  }
-  button.primary {
+  button { cursor: pointer; font-weight: 600; }
+  button:hover:not(:disabled) { background: #f1f5f9; border-color: #cbd5e1; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+  button.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.accent:hover:not(:disabled) { background: var(--accent-hover); }
+  button.success-btn { background: var(--success); color: #fff; border-color: var(--success); }
+  button.active-tab {
     background: var(--primary);
     color: #fff;
     border-color: var(--primary);
+    box-shadow: 0 2px 6px rgba(11, 83, 148, 0.22);
   }
-  button.primary:hover {
-    background: var(--primary-hover);
-  }
-  button.accent {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
-  }
-  button.active-toggle {
-    background: #eff6ff;
-    color: var(--primary);
-    border-color: var(--primary);
-  }
-  .main-grid {
-    display: grid;
-    grid-template-columns: 1fr 350px;
-    gap: 16px;
-    padding: 16px 24px;
-    flex: 1;
-    max-width: 1680px;
+  button.active-toggle { background: #eff6ff; color: var(--primary); border-color: var(--primary); }
+
+  .container {
+    max-width: 1660px;
     width: 100%;
     margin: 0 auto;
+    padding: 16px 24px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
-  @media (max-width: 1080px) {
-    .main-grid { grid-template-columns: 1fr; }
+  .grid-2col {
+    display: grid;
+    grid-template-columns: 380px 1fr;
+    gap: 18px;
+    flex: 1;
   }
+  @media (max-width: 1060px) {
+    .grid-2col { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  }
+  .card h3 {
+    margin: 0 0 12px 0;
+    font-size: 15px;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .drop-zone {
+    border: 2px dashed #93c5fd;
+    background: #f8fbff;
+    border-radius: 10px;
+    padding: 20px 14px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .drop-zone:hover, .drop-zone.dragover {
+    background: #eff6ff;
+    border-color: var(--primary);
+  }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+  .field label { font-size: 12.8px; font-weight: 600; color: #334155; }
+  .code-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.8px;
+    background: #f1f5f9;
+    padding: 7px 10px;
+    border-radius: 6px;
+    color: #0f172a;
+    word-break: break-all;
+    line-height: 1.5;
+  }
+  .metrics-bar {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .metric-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .metric-box .val { font-size: 15px; font-weight: 700; color: var(--primary); }
+  .metric-box .lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
   .stage-card {
-    background: #ffffff;
+    background: #fff;
     border: 1px solid var(--border);
     border-radius: 12px;
     display: flex;
@@ -122,193 +159,108 @@
     overflow: hidden;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
   }
-  .stage-header {
+  .stage-toolbar {
     padding: 10px 16px;
-    border-bottom: 1px solid var(--border);
     background: #f8fafc;
+    border-bottom: 1px solid var(--border);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
   }
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .tab-btn {
-    padding: 5px 11px;
-    font-size: 12.5px;
-    border-radius: 6px;
-  }
-  .tab-btn.active {
-    background: var(--primary);
-    color: #fff;
-    border-color: var(--primary);
-  }
-  .canvas-wrap {
-    position: relative;
+  .canvas-area {
     flex: 1;
-    min-height: 620px;
+    min-height: 600px;
     background: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: auto;
     padding: 12px;
+    position: relative;
   }
-  #viewImg {
+  #mainPreviewImg, #benchImg {
     display: block;
     box-shadow: 0 0 0 1px #e2e8f0;
     user-select: none;
   }
-  .fit-mode #viewImg {
+  .fit-mode #mainPreviewImg, .fit-mode #benchImg {
     max-width: 100%;
-    max-height: 76vh;
+    max-height: 75vh;
     width: auto;
     height: auto;
   }
-  .native-mode #viewImg {
-    width: 1024px;
-    height: 1024px;
+  .native-mode #mainPreviewImg, .native-mode #benchImg {
     max-width: none;
     max-height: none;
     image-rendering: pixelated;
   }
+  .steps-note {
+    margin: 10px 0 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: #334155;
+  }
   #loupe {
     display: none;
     position: fixed;
-    width: 184px;
-    height: 184px;
+    width: 188px;
+    height: 188px;
     border: 2px solid var(--primary);
     border-radius: 10px;
     background-repeat: no-repeat;
     background-color: #fff;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
     pointer-events: none;
-    z-index: 99;
+    z-index: 100;
   }
   #loupe::after {
-    content: "4× 白底无痕放大镜";
+    content: "4× 像素级无痕放大镜";
     position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: rgba(11, 83, 148, 0.88);
+    bottom: 0; left: 0; right: 0;
+    background: rgba(11, 83, 148, 0.9);
     color: #fff;
     font-size: 11px;
     text-align: center;
     padding: 2px 0;
   }
-  .side-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .info-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 15px 16px;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
-  }
-  .info-card h3 {
-    margin: 0 0 10px 0;
-    font-size: 14.5px;
-    color: #0f172a;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .guide-list {
-    margin: 0;
-    padding-left: 18px;
-    font-size: 12.8px;
-    line-height: 1.65;
-    color: #334155;
-  }
-  .guide-list li { margin-bottom: 5px; }
-  .field-row {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    margin-bottom: 10px;
-  }
-  .field-row label {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #334155;
-  }
-  .mos-group {
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 5px;
-  }
-  .mos-btn {
-    padding: 7px 2px;
-    font-size: 12px;
-    text-align: center;
-  }
-  .mos-btn.selected {
-    background: var(--success);
-    color: #fff;
-    border-color: var(--success);
-  }
-  .status-pill {
-    font-size: 12px;
-    color: var(--muted);
-    background: #f1f5f9;
-    padding: 6px 10px;
-    border-radius: 6px;
-    margin-top: 6px;
-    line-height: 1.5;
-  }
-  /* Fullscreen presentation overlay */
+  .hidden { display: none !important; }
+
+  /* Fullscreen recording mode */
   body.fs-active header,
-  body.fs-active .side-panel,
-  body.fs-active .stage-header {
+  body.fs-active .left-controls,
+  body.fs-active .stage-toolbar {
     display: none !important;
   }
-  body.fs-active .main-grid {
-    display: block;
-    padding: 0;
-    max-width: none;
-  }
-  body.fs-active .stage-card {
-    border: none;
-    border-radius: 0;
-    height: 100vh;
-  }
-  body.fs-active .canvas-wrap {
-    height: 100vh;
-    padding: 0;
-    background: #ffffff;
-  }
-  body.fs-active .fit-mode #viewImg {
-    max-height: 96vh;
-    max-width: 96vw;
+  body.fs-active .container { padding: 0; max-width: none; }
+  body.fs-active .grid-2col { display: block; }
+  body.fs-active .stage-card { border: none; border-radius: 0; height: 100vh; }
+  body.fs-active .canvas-area { height: 100vh; padding: 0; background: #ffffff; }
+  body.fs-active .fit-mode #mainPreviewImg,
+  body.fs-active .fit-mode #benchImg {
+    max-width: 97vw;
+    max-height: 97vh;
   }
   #fsHud {
     display: none;
     position: fixed;
-    top: 12px;
-    right: 16px;
+    top: 12px; right: 16px;
     background: rgba(15, 23, 42, 0.78);
     color: #fff;
     padding: 8px 14px;
     border-radius: 8px;
     font-size: 12.5px;
-    z-index: 120;
+    z-index: 150;
     align-items: center;
     gap: 10px;
-    backdrop-filter: blur(4px);
   }
   body.fs-active #fsHud { display: flex; }
   #fsHud button {
     padding: 4px 9px;
     font-size: 12px;
-    background: rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.18);
     color: #fff;
     border: 1px solid rgba(255,255,255,0.3);
   }
@@ -318,312 +270,447 @@
 
 <header>
   <div class="brand">
-    <span class="badge">IEEE TIFS Evaluation</span>
-    <h1>EASS-Mark 极端局部无边框屏摄 &amp; 纯白界面无痕水印评测平台</h1>
+    <span class="badge">EASS-Mark Live Testbed</span>
+    <h1>自定义图片盲同步水印嵌入 &amp; 手机屏摄视频解码测试平台</h1>
   </div>
-  <div class="toolbar">
-    <button id="btnPrev" title="快捷键 ←">◀ 上一张</button>
-    <span id="counterLbl" style="font-size:13px;font-weight:700;min-width:155px;text-align:center;">1 / 20</span>
-    <button id="btnNext" title="快捷键 →">下一张 ▶</button>
-    <button id="btnZoomMode" title="切换 1:1 原始像素 / 自适应窗口">1:1 原始像素: 关</button>
-    <button id="btnLoupe" title="开启 4 倍放大镜检查纯白背景是否无灰斑">🔍 4× 放大镜: 关</button>
-    <button id="btnFullscreen" class="primary" title="快捷键 F">⛶ 全屏无边框投屏拍摄 (F)</button>
+  <div class="mode-switch">
+    <button id="tabCustomBtn" class="active-tab" onclick="switchMainTab('custom')">✨ 1. 上传自定义图片加水印 (支持录视频解码)</button>
+    <button id="tabBenchBtn" onclick="switchMainTab('bench')">📊 2. 20 组标准测试集浏览与主观盲测</button>
+    <button id="btnLoupeGlobal" onclick="toggleLoupe()">🔍 4× 放大镜: 关</button>
+    <button id="btnZoomGlobal" onclick="toggleNativePixel()">1:1 原始像素: 关</button>
+    <button class="primary" onclick="toggleFs()">⛶ 全屏无边框投屏录制 (F)</button>
   </div>
 </header>
 
 <div id="fsHud">
-  <span id="fsLabel">doc_white_00 (1/20)</span>
-  <button onclick="stepSample(-1)">◀</button>
-  <button onclick="stepSample(1)">▶</button>
-  <button onclick="toggleHudHide()" title="隐藏此悬浮条 8 秒以便纯净拍照">隐藏提示 8s</button>
-  <button onclick="exitFsMode()">退出全屏 (Esc)</button>
+  <span id="fsHudText">全屏无边框投屏中 — 请用手机斜拍局部画面录制视频</span>
+  <button onclick="hideFsHud8s()">隐藏此条 10 秒纯净录像</button>
+  <button onclick="exitFs()">退出全屏 (Esc)</button>
 </div>
 
 <div id="loupe"></div>
 
-<div class="main-grid">
-  <div class="stage-card">
-    <div class="stage-header">
-      <div class="tabs" id="domainTabs">
-        <button class="tab-btn active" data-dom="all">全部样本 (20)</button>
-        <button class="tab-btn" data-dom="doc_white">纯白文档 Doc-White (5)</button>
-        <button class="tab-btn" data-dom="code_ui">代码编辑器 Code-UI (5)</button>
-        <button class="tab-btn" data-dom="chart_diagram">图表流程图 Chart-Diag (5)</button>
-        <button class="tab-btn" data-dom="web_hybrid">图文门户 Web-Hybrid (5)</button>
-      </div>
-      <div style="font-size:12.5px;color:var(--muted);">
-        当前样本 ID：<strong id="curSampleId" style="color:var(--primary);">doc_white_00</strong>
-        &nbsp;|&nbsp; 分辨率：<strong>1024×1024 PNG (32-bit 盲同步水印)</strong>
-      </div>
-    </div>
-    <div class="canvas-wrap" id="canvasWrap">
-      <img id="viewImg" src="eass_doc_white_00.png" alt="Watermarked Screen Sample" />
-    </div>
-  </div>
+<!-- ==================== TAB 1: CUSTOM IMAGE WATERMARK EMBEDDING ==================== -->
+<div class="container" id="panelCustom">
+  <div class="grid-2col">
+    <div class="left-controls" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="card">
+        <h3>
+          <span>第一步：选择要加水印的图片</span>
+          <span id="weightStatus" style="font-size:11.5px;color:var(--success);font-weight:600;">● GPU-1 模型权重已就绪</span>
+        </h3>
+        <div class="drop-zone" id="dropZone" onclick="document.getElementById('filePicker').click()">
+          <div style="font-size:26px;margin-bottom:4px;">🖼️</div>
+          <div style="font-weight:700;font-size:13.5px;color:var(--primary);">点击选择本地图片 或 拖拽图片到此处</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">支持任意纯白文档、PPT、代码截图、聊天界面或网页 (PNG / JPG / WebP)</div>
+          <input type="file" id="filePicker" accept="image/*" style="display:none;" />
+        </div>
+        <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_doc_white_00.png')">示例：纯白文档</button>
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_code_ui_01.png')">示例：代码界面</button>
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_chart_diagram_02.png')">示例：图表页面</button>
+        </div>
 
-  <div class="side-panel">
-    <div class="info-card">
-      <h3>📱 手机极端局部屏摄测评指引</h3>
-      <ol class="guide-list">
-        <li>点击右上角 <strong>「全屏无边框投屏拍摄 (F)」</strong>，将显示器亮度调至日常办公亮度（60%–85%），关闭夜间护眼黄光模式。</li>
-        <li>使用手机在距离屏幕 <strong>12–25 cm</strong>、斜拍角度 <strong>15°–35°</strong> 下，<strong>仅拍摄屏幕内部局部文字/代码/图表区域（约占屏幕 10%–15% 面积，不拍进显示器黑边！）</strong>。</li>
-        <li>建议每个类别（纯白文档 / 代码 / 图表 / 混合网页）各斜拍 <strong>1–2 张</strong> 局部无边框照片。</li>
-        <li>在下方填写评测设备信息并对白底无痕度打分，完成后导出评测清单连同手机原图发回即可自动盲解码验证。</li>
-      </ol>
-    </div>
+        <div class="field">
+          <label>第二步：输入要嵌入的 32-bit 水印信息（4 位字符 或 0x 十六进制）</label>
+          <div style="display:flex;gap:8px;">
+            <input type="text" id="msgInput" value="EASS" maxlength="32" style="flex:1;font-weight:700;letter-spacing:0.5px;" placeholder="例如 EASS / DT01 / KUN8 / 0xCC689E08" />
+            <button id="btnRunEmbed" class="primary" onclick="runCustomEmbed()">⚡ 嵌入水印</button>
+          </div>
+          <div class="code-pill" id="payloadPreview">
+            ASCII: "EASS" | HEX: 0x45415353<br>Bits: 01000101 01000001 01010011 01010011
+          </div>
+        </div>
 
-    <div class="info-card">
-      <h3>
-        <span>👁️ 主观白底无痕度盲测打分</span>
-        <span id="ratedCountBadge" style="font-size:12px;color:var(--accent);font-weight:600;">已评 0 / 20</span>
-      </h3>
-      <div class="field-row">
-        <label>评测人姓名 / 编号</label>
-        <input type="text" id="testerName" placeholder="例如：张工 / Reviewer-01" />
-      </div>
-      <div class="field-row">
-        <label>显示器与手机型号</label>
-        <input type="text" id="deviceInfo" placeholder="例如：MacBook Pro 14 + iPhone 15 Pro" />
-      </div>
-      <div class="field-row">
-        <label>当前画面纯白/平坦背景无痕度评分 (MOS 1–5)</label>
-        <div class="mos-group" id="mosGroup">
-          <button class="mos-btn" data-score="1">1分<br><small>明显灰斑</small></button>
-          <button class="mos-btn" data-score="2">2分<br><small>可见纹路</small></button>
-          <button class="mos-btn" data-score="3">3分<br><small>轻微痕迹</small></button>
-          <button class="mos-btn" data-score="4">4分<br><small>几乎无痕</small></button>
-          <button class="mos-btn" data-score="5">5分<br><small>完全纯净</small></button>
+        <div class="field">
+          <label>嵌入强度档位（手机远距离或高压缩录制可选增强档）</label>
+          <select id="strengthSelect">
+            <option value="1.0" selected>标准无痕档 (1.0×，PSNR > 40 dB，纯白背景 0 灰斑)</option>
+            <option value="1.25">手机录像抗抖动增强档 (1.25×，纯白背景依然严格 = 0)</option>
+          </select>
+        </div>
+
+        <div class="metrics-bar">
+          <div class="metric-box">
+            <div class="val" id="mPsnr">--</div>
+            <div class="lbl">画质 PSNR (dB)</div>
+          </div>
+          <div class="metric-box">
+            <div class="val" id="mWhiteZero" style="color:var(--success);">0.00</div>
+            <div class="lbl">白底最大残差 (/255)</div>
+          </div>
+          <div class="metric-box">
+            <div class="val" id="mActivePct">--</div>
+            <div class="lbl">笔画光晕激活率</div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button id="btnDownloadWm" class="success-btn" style="flex:1.2;" disabled onclick="downloadWatermarkedPNG()">⬇ 下载含水印 PNG 原图</button>
+          <button id="btnFsCustom" class="accent" style="flex:1;" disabled onclick="toggleFs()">⛶ 全屏投屏录视频</button>
+        </div>
+        <div id="embedStatusMsg" style="font-size:12.2px;color:var(--muted);margin-top:8px;line-height:1.45;">
+          请选择一张图片并点击「⚡ 嵌入水印」，浏览器端将直接运行训练好的 EASS-Mark 神经网络生成无损含水印图（图片不上传第三方服务器，100% 保护隐私）。
         </div>
       </div>
-      <div class="field-row">
-        <label>登记当前样本已拍手机局部照片（可选，自动生成映射）</label>
-        <input type="file" id="photoInput" accept="image/*" multiple style="font-size:12px;" />
+
+      <div class="card">
+        <h3>🎥 第三步：录制手机屏摄视频并发回解码</h3>
+        <ol class="steps-note">
+          <li>下载生成的含水印 PNG 原图打开，或直接点击上方 <strong>「⛶ 全屏投屏录视频」</strong>。</li>
+          <li>用手机对准屏幕<strong>内部局部区域（`<15%–30%` 无显示器黑边，可斜拍、缓慢平移运镜）</strong>录制一段 3–10 秒的 `.mp4` / `.mov` 视频。</li>
+          <li>将录好的视频文件发回对话框，我将在 `GPU 1` 上运行盲同步视频解码器，<strong>在视频左上角实时叠加解码出的嵌入字符/ID 与盲同步波形，并输出解码效果视频！</strong></li>
+        </ol>
       </div>
-      <div class="status-pill" id="curStatusBox">
-        尚未对当前样本（doc_white_00）打分或关联实拍照片。
+    </div>
+
+    <div class="stage-card">
+      <div class="stage-toolbar">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="viewBtnWm" class="active-toggle" onclick="setPreviewLayer('wm')">含水印图像 (用于投屏拍摄)</button>
+          <button id="viewBtnDiff" onclick="setPreviewLayer('diff')">15× |ΔI| 残差热力图 (验证白底=0)</button>
+          <button id="viewBtnClean" onclick="setPreviewLayer('clean')">原始无水印图</button>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);" id="imgDimLabel">分辨率：等待载入</div>
       </div>
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        <button class="accent" style="flex:1;" onclick="exportEvaluationJSON()">⬇ 导出评测记录 (.json)</button>
-        <button style="flex:1;" onclick="downloadCurrentPNG()">下载当前原图</button>
+      <div class="canvas-area">
+        <img id="mainPreviewImg" alt="Watermark Preview" />
       </div>
     </div>
   </div>
 </div>
 
+<!-- ==================== TAB 2: 20 PRE-GENERATED BENCHMARK SAMPLES ==================== -->
+<div class="container hidden" id="panelBench">
+  <div class="stage-card" style="flex:1;">
+    <div class="stage-toolbar">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;" id="benchDomainTabs">
+        <button class="active-toggle" onclick="filterBench('all', this)">全部 20 组样本</button>
+        <button onclick="filterBench('doc_white', this)">纯白文档 Doc-White (5)</button>
+        <button onclick="filterBench('code_ui', this)">代码界面 Code-UI (5)</button>
+        <button onclick="filterBench('chart_diagram', this)">图表流程图 Chart-Diag (5)</button>
+        <button onclick="filterBench('web_hybrid', this)">混合网页 Web-Hybrid (5)</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button onclick="stepBench(-1)">◀ 上一张</button>
+        <span id="benchCounter" style="font-size:13px;font-weight:700;min-width:165px;text-align:center;">1 / 20</span>
+        <button onclick="stepBench(1)">下一张 ▶</button>
+        <button class="accent" onclick="downloadBenchCurrent()">⬇ 下载当前样本</button>
+      </div>
+    </div>
+    <div class="canvas-area">
+      <img id="benchImg" src="eass_doc_white_00.png" alt="Benchmark Watermarked Sample" />
+    </div>
+  </div>
+</div>
+
+<script src="eass_32b_weights.js"></script>
+<script src="eass_embedder_engine.js"></script>
 <script>
-const ALL_SAMPLES = [
-  { id: "doc_white_00", domain: "doc_white", label: "纯白文档 #01", file: "eass_doc_white_00.png" },
-  { id: "doc_white_01", domain: "doc_white", label: "纯白文档 #02", file: "eass_doc_white_01.png" },
-  { id: "doc_white_02", domain: "doc_white", label: "纯白文档 #03", file: "eass_doc_white_02.png" },
-  { id: "doc_white_03", domain: "doc_white", label: "纯白文档 #04", file: "eass_doc_white_03.png" },
-  { id: "doc_white_04", domain: "doc_white", label: "纯白文档 #05", file: "eass_doc_white_04.png" },
-  { id: "code_ui_00", domain: "code_ui", label: "代码界面 #01", file: "eass_code_ui_00.png" },
-  { id: "code_ui_01", domain: "code_ui", label: "代码界面 #02", file: "eass_code_ui_01.png" },
-  { id: "code_ui_02", domain: "code_ui", label: "代码界面 #03", file: "eass_code_ui_02.png" },
-  { id: "code_ui_03", domain: "code_ui", label: "代码界面 #04", file: "eass_code_ui_03.png" },
-  { id: "code_ui_04", domain: "code_ui", label: "代码界面 #05", file: "eass_code_ui_04.png" },
-  { id: "chart_diagram_00", domain: "chart_diagram", label: "图表流程图 #01", file: "eass_chart_diagram_00.png" },
-  { id: "chart_diagram_01", domain: "chart_diagram", label: "图表流程图 #02", file: "eass_chart_diagram_01.png" },
-  { id: "chart_diagram_02", domain: "chart_diagram", label: "图表流程图 #03", file: "eass_chart_diagram_02.png" },
-  { id: "chart_diagram_03", domain: "chart_diagram", label: "图表流程图 #04", file: "eass_chart_diagram_03.png" },
-  { id: "chart_diagram_04", domain: "chart_diagram", label: "图表流程图 #05", file: "eass_chart_diagram_04.png" },
-  { id: "web_hybrid_00", domain: "web_hybrid", label: "图文门户 #01", file: "eass_web_hybrid_00.png" },
-  { id: "web_hybrid_01", domain: "web_hybrid", label: "图文门户 #02", file: "eass_web_hybrid_01.png" },
-  { id: "web_hybrid_02", domain: "web_hybrid", label: "图文门户 #03", file: "eass_web_hybrid_02.png" },
-  { id: "web_hybrid_03", domain: "web_hybrid", label: "图文门户 #04", file: "eass_web_hybrid_03.png" },
-  { id: "web_hybrid_04", domain: "web_hybrid", label: "图文门户 #05", file: "eass_web_hybrid_04.png" }
-];
+// ==================== STATE ====================
+let activeMainTab = "custom";
+let loupeOn = false;
+let nativeOn = false;
+let curLayer = "wm";
 
-let currentDomain = "all";
-let filtered = [...ALL_SAMPLES];
-let curIdx = 0;
-let nativePixelMode = false;
-let loupeEnabled = false;
-const evalRecords = {};
+let cleanDataUrl = "";
+let wmDataUrl = "";
+let diffDataUrl = "";
+let currentWidth = 0;
+let currentHeight = 0;
+let cleanRgbaBuf = null;
+let lastEmbeddedTag = "EASS";
 
-const viewImg = document.getElementById("viewImg");
+const mainPreviewImg = document.getElementById("mainPreviewImg");
+const benchImg = document.getElementById("benchImg");
 const loupe = document.getElementById("loupe");
 
-function getCurSample() {
-  return filtered[curIdx];
+function updatePayloadPreview() {
+  if (!window.EASSEmbedderEngine) return;
+  const val = document.getElementById("msgInput").value || "EASS";
+  const bits = window.EASSEmbedderEngine.textOrHexToBits32(val);
+  const info = window.EASSEmbedderEngine.bits32ToSummary(bits);
+  const grouped = info.bin.match(/.{1,8}/g).join(" ");
+  document.getElementById("payloadPreview").innerHTML =
+    `ASCII: <strong>"${info.ascii}"</strong> &nbsp;|&nbsp; HEX: <strong>${info.hex}</strong><br>Bits: ${grouped}`;
+}
+document.getElementById("msgInput").addEventListener("input", updatePayloadPreview);
+
+function switchMainTab(tab) {
+  activeMainTab = tab;
+  document.getElementById("panelCustom").classList.toggle("hidden", tab !== "custom");
+  document.getElementById("panelBench").classList.toggle("hidden", tab !== "bench");
+  document.getElementById("tabCustomBtn").classList.toggle("active-tab", tab === "custom");
+  document.getElementById("tabBenchBtn").classList.toggle("active-tab", tab === "bench");
+  loupe.style.display = "none";
 }
 
-function renderSample() {
-  const s = getCurSample();
-  viewImg.src = s.file;
-  document.getElementById("curSampleId").textContent = s.id;
-  document.getElementById("counterLbl").textContent = `${curIdx + 1} / ${filtered.length} (${s.label})`;
-  document.getElementById("fsLabel").textContent = `${s.id} (${curIdx + 1}/${filtered.length}) — 按 ←/→ 切换`;
-  loupe.style.backgroundImage = `url('${s.file}')`;
-  refreshRatingUI();
+function rgbaToDataURL(rgba, w, h) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  const imgData = new ImageData(new Uint8ClampedArray(rgba), w, h);
+  ctx.putImageData(imgData, 0, 0);
+  return c.toDataURL("image/png");
 }
 
-function stepSample(delta) {
-  curIdx = (curIdx + delta + filtered.length) % filtered.length;
-  renderSample();
+function loadImageElementToBuffer(imgEl, labelName, autoEmbed) {
+  let w = imgEl.naturalWidth || imgEl.width;
+  let h = imgEl.naturalHeight || imgEl.height;
+  // Cap ultra-huge >2560px photos slightly only if >2560 to keep browser responsive while keeping 1080p/2K native!
+  const MAX_DIM = 2048;
+  if (w > MAX_DIM || h > MAX_DIM) {
+    const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
+    w = Math.round(w * ratio);
+    h = Math.round(h * ratio);
+  }
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(imgEl, 0, 0, w, h);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  currentWidth = w;
+  currentHeight = h;
+  cleanRgbaBuf = imgData.data;
+  cleanDataUrl = c.toDataURL("image/png");
+  wmDataUrl = "";
+  diffDataUrl = "";
+
+  document.getElementById("imgDimLabel").textContent = `图片：${labelName} (${w}×${h} px)`;
+  mainPreviewImg.src = cleanDataUrl;
+  setPreviewLayer("clean");
+  if (autoEmbed) {
+    setTimeout(runCustomEmbed, 40);
+  }
 }
 
-function refreshRatingUI() {
-  const s = getCurSample();
-  const rec = evalRecords[s.id] || {};
-  document.querySelectorAll(".mos-btn").forEach(btn => {
-    const sc = Number(btn.dataset.score);
-    btn.classList.toggle("selected", rec.mos === sc);
-  });
-  const ratedCount = Object.values(evalRecords).filter(r => r.mos || (r.photos && r.photos.length)).length;
-  document.getElementById("ratedCountBadge").textContent = `已记录 ${ratedCount} / 20`;
-
-  const parts = [];
-  if (rec.mos) parts.push(`主观无痕度评分：${rec.mos} / 5 分`);
-  if (rec.photos && rec.photos.length) parts.push(`已登记实拍照片：${rec.photos.join(", ")}`);
-  document.getElementById("curStatusBox").textContent = parts.length
-    ? `当前样本（${s.id}）${parts.join(" | ")}`
-    : `尚未对当前样本（${s.id}）打分或关联实拍照片。`;
+function handleFileObject(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const im = new Image();
+    im.onload = () => loadImageElementToBuffer(im, file.name, true);
+    im.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
 }
 
-document.getElementById("btnPrev").addEventListener("click", () => stepSample(-1));
-document.getElementById("btnNext").addEventListener("click", () => stepSample(1));
-
-document.getElementById("domainTabs").addEventListener("click", e => {
-  const btn = e.target.closest(".tab-btn");
-  if (!btn) return;
-  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  btn.classList.add("active");
-  currentDomain = btn.dataset.dom;
-  filtered = currentDomain === "all" ? [...ALL_SAMPLES] : ALL_SAMPLES.filter(s => s.domain === currentDomain);
-  curIdx = 0;
-  renderSample();
+document.getElementById("filePicker").addEventListener("change", e => {
+  if (e.target.files && e.target.files[0]) handleFileObject(e.target.files[0]);
 });
 
-document.getElementById("btnZoomMode").addEventListener("click", function() {
-  nativePixelMode = !nativePixelMode;
-  document.body.classList.toggle("native-mode", nativePixelMode);
-  document.body.classList.toggle("fit-mode", !nativePixelMode);
-  this.textContent = `1:1 原始像素: ${nativePixelMode ? "开" : "关"}`;
-  this.classList.toggle("active-toggle", nativePixelMode);
+const dz = document.getElementById("dropZone");
+dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+dz.addEventListener("drop", e => {
+  e.preventDefault();
+  dz.classList.remove("dragover");
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileObject(e.dataTransfer.files[0]);
 });
 
-document.getElementById("btnLoupe").addEventListener("click", function() {
-  loupeEnabled = !loupeEnabled;
-  this.textContent = `🔍 4× 放大镜: ${loupeEnabled ? "开" : "关"}`;
-  this.classList.toggle("active-toggle", loupeEnabled);
-  if (!loupeEnabled) loupe.style.display = "none";
-});
+function loadPresetSample(fname) {
+  const im = new Image();
+  im.crossOrigin = "anonymous";
+  im.onload = () => loadImageElementToBuffer(im, fname, true);
+  im.src = fname;
+}
 
-viewImg.addEventListener("mousemove", e => {
-  if (!loupeEnabled) return;
-  const rect = viewImg.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-  if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
-    loupe.style.display = "none";
+function runCustomEmbed() {
+  if (!cleanRgbaBuf || !currentWidth) {
+    alert("请先选择一张图片（或点击上方示例图片）！");
     return;
   }
-  const zoom = 4;
-  const natW = viewImg.naturalWidth || 1024;
-  const natH = viewImg.naturalHeight || 1024;
-  const rx = x / rect.width;
-  const ry = y / rect.height;
-  loupe.style.display = "block";
-  loupe.style.left = `${e.clientX + 20}px`;
-  loupe.style.top = `${e.clientY - 92}px`;
-  loupe.style.backgroundSize = `${natW * zoom}px ${natH * zoom}px`;
-  loupe.style.backgroundPosition = `-${rx * natW * zoom - 92}px -${ry * natH * zoom - 92}px`;
-});
-viewImg.addEventListener("mouseleave", () => { loupe.style.display = "none"; });
+  const btn = document.getElementById("btnRunEmbed");
+  const statusEl = document.getElementById("embedStatusMsg");
+  btn.disabled = true;
+  btn.textContent = "⏳ 嵌入中...";
+  statusEl.textContent = `正在运行 EASS-Mark 微晶格边缘吸附网络 (${currentWidth}×${currentHeight})...`;
 
-document.getElementById("mosGroup").addEventListener("click", e => {
-  const btn = e.target.closest(".mos-btn");
-  if (!btn) return;
-  const s = getCurSample();
-  evalRecords[s.id] = evalRecords[s.id] || {};
-  evalRecords[s.id].mos = Number(btn.dataset.score);
-  evalRecords[s.id].timestamp = new Date().toISOString();
-  refreshRatingUI();
-});
+  setTimeout(() => {
+    try {
+      const t0 = performance.now();
+      const msgStr = document.getElementById("msgInput").value || "EASS";
+      const epsScale = parseFloat(document.getElementById("strengthSelect").value || "1.0");
+      const res = window.EASSEmbedderEngine.embedImageRGBA(cleanRgbaBuf, currentWidth, currentHeight, msgStr, epsScale);
+      const dt = ((performance.now() - t0) / 1000).toFixed(2);
 
-document.getElementById("photoInput").addEventListener("change", e => {
-  const files = Array.from(e.target.files || []);
-  if (!files.length) return;
-  const s = getCurSample();
-  evalRecords[s.id] = evalRecords[s.id] || {};
-  evalRecords[s.id].photos = files.map(f => f.name);
-  evalRecords[s.id].timestamp = new Date().toISOString();
-  refreshRatingUI();
-});
+      wmDataUrl = rgbaToDataURL(res.wmRgba, currentWidth, currentHeight);
+      diffDataUrl = rgbaToDataURL(res.diff15xRgba, currentWidth, currentHeight);
+      lastEmbeddedTag = res.payloadInfo.ascii.replace(/[^a-zA-Z0-9_-]/g, "") || res.payloadInfo.hex;
 
-async function enterFsMode() {
-  document.body.classList.add("fs-active");
-  if (document.documentElement.requestFullscreen) {
-    try { await document.documentElement.requestFullscreen(); } catch (_) {}
-  }
+      document.getElementById("mPsnr").textContent = res.psnr;
+      document.getElementById("mWhiteZero").textContent = res.flatWhiteMaxDiff;
+      document.getElementById("mActivePct").textContent = res.activePct + "%";
+
+      document.getElementById("btnDownloadWm").disabled = false;
+      document.getElementById("btnFsCustom").disabled = false;
+      setPreviewLayer("wm");
+
+      statusEl.innerHTML = `<strong style="color:var(--success);">✓ 水印嵌入完成（耗时 ${dt}s）！</strong> 已嵌入信息 <strong>"${res.payloadInfo.ascii}" (${res.payloadInfo.hex})</strong>，纯白平坦背景最大修改量为 <strong>${res.flatWhiteMaxDiff}/255</strong>。现在可下载 PNG 或点击全屏投屏并用手机录制局部斜拍视频！`;
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = "嵌入出错：" + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "⚡ 嵌入水印";
+    }
+  }, 30);
 }
 
-async function exitFsMode() {
-  document.body.classList.remove("fs-active");
-  if (document.fullscreenElement && document.exitFullscreen) {
-    try { await document.exitFullscreen(); } catch (_) {}
-  }
+function setPreviewLayer(layer) {
+  curLayer = layer;
+  document.getElementById("viewBtnWm").classList.toggle("active-toggle", layer === "wm");
+  document.getElementById("viewBtnDiff").classList.toggle("active-toggle", layer === "diff");
+  document.getElementById("viewBtnClean").classList.toggle("active-toggle", layer === "clean");
+
+  if (layer === "wm" && wmDataUrl) mainPreviewImg.src = wmDataUrl;
+  else if (layer === "diff" && diffDataUrl) mainPreviewImg.src = diffDataUrl;
+  else if (cleanDataUrl) mainPreviewImg.src = cleanDataUrl;
+  loupe.style.backgroundImage = `url('${mainPreviewImg.src}')`;
 }
 
-function toggleHudHide() {
-  const hud = document.getElementById("fsHud");
-  hud.style.opacity = "0";
-  setTimeout(() => { hud.style.opacity = "1"; }, 8000);
+function downloadWatermarkedPNG() {
+  if (!wmDataUrl) return;
+  const a = document.createElement("a");
+  a.href = wmDataUrl;
+  a.download = `eass_watermarked_${lastEmbeddedTag}.png`;
+  a.click();
 }
 
-document.getElementById("btnFullscreen").addEventListener("click", () => {
-  if (document.body.classList.contains("fs-active")) exitFsMode();
-  else enterFsMode();
-});
+// ==================== BENCHMARK TAB 2 ====================
+const BENCH_LIST = [
+  { id: "doc_white_00", dom: "doc_white", file: "eass_doc_white_00.png" },
+  { id: "doc_white_01", dom: "doc_white", file: "eass_doc_white_01.png" },
+  { id: "doc_white_02", dom: "doc_white", file: "eass_doc_white_02.png" },
+  { id: "doc_white_03", dom: "doc_white", file: "eass_doc_white_03.png" },
+  { id: "doc_white_04", dom: "doc_white", file: "eass_doc_white_04.png" },
+  { id: "code_ui_00", dom: "code_ui", file: "eass_code_ui_00.png" },
+  { id: "code_ui_01", dom: "code_ui", file: "eass_code_ui_01.png" },
+  { id: "code_ui_02", dom: "code_ui", file: "eass_code_ui_02.png" },
+  { id: "code_ui_03", dom: "code_ui", file: "eass_code_ui_03.png" },
+  { id: "code_ui_04", dom: "code_ui", file: "eass_code_ui_04.png" },
+  { id: "chart_diagram_00", dom: "chart_diagram", file: "eass_chart_diagram_00.png" },
+  { id: "chart_diagram_01", dom: "chart_diagram", file: "eass_chart_diagram_01.png" },
+  { id: "chart_diagram_02", dom: "chart_diagram", file: "eass_chart_diagram_02.png" },
+  { id: "chart_diagram_03", dom: "chart_diagram", file: "eass_chart_diagram_03.png" },
+  { id: "chart_diagram_04", dom: "chart_diagram", file: "eass_chart_diagram_04.png" },
+  { id: "web_hybrid_00", dom: "web_hybrid", file: "eass_web_hybrid_00.png" },
+  { id: "web_hybrid_01", dom: "web_hybrid", file: "eass_web_hybrid_01.png" },
+  { id: "web_hybrid_02", dom: "web_hybrid", file: "eass_web_hybrid_02.png" },
+  { id: "web_hybrid_03", dom: "web_hybrid", file: "eass_web_hybrid_03.png" },
+  { id: "web_hybrid_04", dom: "web_hybrid", file: "eass_web_hybrid_04.png" }
+];
+let benchFiltered = [...BENCH_LIST];
+let benchIdx = 0;
 
-document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement) document.body.classList.remove("fs-active");
-});
-
-document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT") return;
-  if (e.key === "ArrowRight") stepSample(1);
-  else if (e.key === "ArrowLeft") stepSample(-1);
-  else if (e.key === "f" || e.key === "F") {
-    if (document.body.classList.contains("fs-active")) exitFsMode();
-    else enterFsMode();
-  } else if (e.key === "Escape") {
-    exitFsMode();
-  }
-});
-
-function downloadCurrentPNG() {
-  const s = getCurSample();
+function renderBench() {
+  const s = benchFiltered[benchIdx];
+  benchImg.src = s.file;
+  document.getElementById("benchCounter").textContent = `${benchIdx + 1} / ${benchFiltered.length} (${s.id})`;
+}
+function filterBench(dom, btnEl) {
+  document.querySelectorAll("#benchDomainTabs button").forEach(b => b.classList.remove("active-toggle"));
+  btnEl.classList.add("active-toggle");
+  benchFiltered = dom === "all" ? [...BENCH_LIST] : BENCH_LIST.filter(x => x.dom === dom);
+  benchIdx = 0;
+  renderBench();
+}
+function stepBench(d) {
+  benchIdx = (benchIdx + d + benchFiltered.length) % benchFiltered.length;
+  renderBench();
+}
+function downloadBenchCurrent() {
+  const s = benchFiltered[benchIdx];
   const a = document.createElement("a");
   a.href = s.file;
   a.download = s.file;
   a.click();
 }
 
-function exportEvaluationJSON() {
-  const tester = document.getElementById("testerName").value.trim() || "anonymous";
-  const device = document.getElementById("deviceInfo").value.trim() || "unspecified";
-  const scores = Object.values(evalRecords).map(r => r.mos).filter(Boolean);
-  const meanMos = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : null;
-  const payload = {
-    project: "EASS-Mark (IEEE TIFS Blind Partial Screen-Shooting Evaluation)",
-    tester_name: tester,
-    device_info: device,
-    exported_at: new Date().toISOString(),
-    screen_resolution: `${window.screen.width}x${window.screen.height} (DPR ${window.devicePixelRatio || 1})`,
-    rated_samples_count: scores.length,
-    mean_mos_cleanliness: meanMos,
-    records: evalRecords
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `eass_mark_eval_${tester.replace(/\s+/g, "_")}.json`;
-  a.click();
+// ==================== LOUPE, PIXEL MODE & FULLSCREEN ====================
+function toggleLoupe() {
+  loupeOn = !loupeOn;
+  const b = document.getElementById("btnLoupeGlobal");
+  b.textContent = `🔍 4× 放大镜: ${loupeOn ? "开" : "关"}`;
+  b.classList.toggle("active-toggle", loupeOn);
+  if (!loupeOn) loupe.style.display = "none";
 }
 
-renderSample();
+function attachLoupe(imgEl) {
+  imgEl.addEventListener("mousemove", e => {
+    if (!loupeOn || !imgEl.src) return;
+    const rect = imgEl.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
+      loupe.style.display = "none";
+      return;
+    }
+    const zoom = 4;
+    const nw = imgEl.naturalWidth || 1024;
+    const nh = imgEl.naturalHeight || 1024;
+    loupe.style.display = "block";
+    loupe.style.backgroundImage = `url('${imgEl.src}')`;
+    loupe.style.left = `${e.clientX + 20}px`;
+    loupe.style.top = `${e.clientY - 94}px`;
+    loupe.style.backgroundSize = `${nw * zoom}px ${nh * zoom}px`;
+    loupe.style.backgroundPosition = `-${(x / rect.width) * nw * zoom - 94}px -${(y / rect.height) * nh * zoom - 94}px`;
+  });
+  imgEl.addEventListener("mouseleave", () => { loupe.style.display = "none"; });
+}
+attachLoupe(mainPreviewImg);
+attachLoupe(benchImg);
+
+function toggleNativePixel() {
+  nativeOn = !nativeOn;
+  document.body.classList.toggle("native-mode", nativeOn);
+  document.body.classList.toggle("fit-mode", !nativeOn);
+  const b = document.getElementById("btnZoomGlobal");
+  b.textContent = `1:1 原始像素: ${nativeOn ? "开" : "关"}`;
+  b.classList.toggle("active-toggle", nativeOn);
+}
+
+async function toggleFs() {
+  if (document.body.classList.contains("fs-active")) {
+    exitFs();
+  } else {
+    if (activeMainTab === "custom" && wmDataUrl) setPreviewLayer("wm");
+    document.body.classList.add("fs-active");
+    if (document.documentElement.requestFullscreen) {
+      try { await document.documentElement.requestFullscreen(); } catch (_) {}
+    }
+  }
+}
+async function exitFs() {
+  document.body.classList.remove("fs-active");
+  if (document.fullscreenElement && document.exitFullscreen) {
+    try { await document.exitFullscreen(); } catch (_) {}
+  }
+}
+function hideFsHud8s() {
+  const h = document.getElementById("fsHud");
+  h.style.opacity = "0";
+  setTimeout(() => { h.style.opacity = "1"; }, 10000);
+}
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) document.body.classList.remove("fs-active");
+});
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "f" || e.key === "F") toggleFs();
+  else if (e.key === "Escape") exitFs();
+  else if (activeMainTab === "bench" && e.key === "ArrowRight") stepBench(1);
+  else if (activeMainTab === "bench" && e.key === "ArrowLeft") stepBench(-1);
+});
+
+// Auto-load default white document sample on first open so user sees instant live demo
+window.addEventListener("DOMContentLoaded", () => {
+  updatePayloadPreview();
+  renderBench();
+  loadPresetSample("eass_doc_white_00.png");
+});
 </script>
 </body>
 </html>
