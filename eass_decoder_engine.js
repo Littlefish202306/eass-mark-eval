@@ -363,18 +363,25 @@
     const ort = ortLib || global.ort;
     if (!ort) throw new Error("ONNX Runtime Web (`ort`) not loaded.");
 
-    if (ort.env && ort.env.wasm) {
-      ort.env.wasm.numThreads = 1; // Works cleanly on GitHub Pages without COOP/COEP headers!
-      if (typeof modelDirPrefix === "string") {
-        ort.env.wasm.wasmPaths = modelDirPrefix;
+    let basePrefix = modelDirPrefix;
+    if (!basePrefix) {
+      if (global.location && global.location.href) {
+        basePrefix = new URL("./", global.location.href).href;
+      } else {
+        basePrefix = "./";
       }
     }
-    const pfx = modelDirPrefix || "";
+    if (!basePrefix.endsWith("/")) basePrefix += "/";
+
+    if (ort.env && ort.env.wasm) {
+      ort.env.wasm.numThreads = 1; // Works cleanly on GitHub Pages without COOP/COEP headers!
+      ort.env.wasm.wasmPaths = basePrefix;
+    }
     const opts = { executionProviders: ["wasm"] };
     sessionsPromise = Promise.all([
-      ort.InferenceSession.create(pfx + "eass_whitener.onnx", opts),
-      ort.InferenceSession.create(pfx + "eass_refiner.onnx", opts),
-      ort.InferenceSession.create(pfx + "eass_extractor.onnx", opts),
+      ort.InferenceSession.create(basePrefix + "eass_whitener.onnx", opts),
+      ort.InferenceSession.create(basePrefix + "eass_refiner.onnx", opts),
+      ort.InferenceSession.create(basePrefix + "eass_extractor.onnx", opts),
     ]).then(([sW, sR, sE]) => ({ ort, sW, sR, sE }));
     return sessionsPromise;
   }
