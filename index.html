@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>EASS-Mark 在线图片水印嵌入 &amp; 极端局部屏摄视频测试平台</title>
+<title>EASS-Mark 在线图片水印嵌入 &amp; 录制视频盲解码提取平台</title>
 <style>
   :root {
     --bg: #f4f7fb;
@@ -62,7 +62,7 @@
   }
   button { cursor: pointer; font-weight: 600; }
   button:hover:not(:disabled) { background: #f1f5f9; border-color: #cbd5e1; }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button:disabled { opacity: 0.52; cursor: not-allowed; }
   button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
   button.primary:hover:not(:disabled) { background: var(--primary-hover); }
   button.accent { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -72,7 +72,7 @@
     background: var(--primary);
     color: #fff;
     border-color: var(--primary);
-    box-shadow: 0 2px 6px rgba(11, 83, 148, 0.22);
+    box-shadow: 0 2px 6px rgba(11, 83, 148, 0.24);
   }
   button.active-toggle { background: #eff6ff; color: var(--primary); border-color: var(--primary); }
 
@@ -87,11 +87,11 @@
   }
   .grid-2col {
     display: grid;
-    grid-template-columns: 380px 1fr;
+    grid-template-columns: 400px 1fr;
     gap: 18px;
     flex: 1;
   }
-  @media (max-width: 1060px) {
+  @media (max-width: 1080px) {
     .grid-2col { grid-template-columns: 1fr; }
   }
   .card {
@@ -113,7 +113,7 @@
     border: 2px dashed #93c5fd;
     background: #f8fbff;
     border-radius: 10px;
-    padding: 20px 14px;
+    padding: 18px 14px;
     text-align: center;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -171,7 +171,7 @@
   }
   .canvas-area {
     flex: 1;
-    min-height: 600px;
+    min-height: 580px;
     background: #ffffff;
     display: flex;
     align-items: center;
@@ -196,13 +196,89 @@
     max-height: none;
     image-rendering: pixelated;
   }
-  .steps-note {
-    margin: 10px 0 0 0;
-    padding-left: 18px;
-    font-size: 12.5px;
-    line-height: 1.65;
-    color: #334155;
+
+  /* Video Decoder Result Box */
+  .decoded-result-banner {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    color: #fff;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-top: 12px;
+    border: 1.5px solid #eab308;
   }
+  .decoded-main-text {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 22px;
+    font-weight: 800;
+    color: #4ade80;
+    margin: 4px 0;
+  }
+  .progress-wrap {
+    width: 100%;
+    height: 9px;
+    background: #e2e8f0;
+    border-radius: 99px;
+    overflow: hidden;
+    margin-top: 10px;
+  }
+  .progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0b5394, #0f766e);
+    transition: width 0.18s ease;
+  }
+  .bit-strip {
+    display: grid;
+    grid-template-columns: repeat(32, 1fr);
+    gap: 2px;
+    margin-top: 8px;
+  }
+  .bit-cell {
+    height: 16px;
+    border-radius: 2px;
+    background: #334155;
+    font-size: 9px;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: monospace;
+    font-weight: 700;
+  }
+  .diag-thumbs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .diag-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    text-align: center;
+  }
+  .diag-box canvas {
+    width: 128px;
+    height: 128px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    background: #0f172a;
+  }
+  #videoRenderCanvas {
+    max-width: 100%;
+    max-height: 73vh;
+    border-radius: 6px;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.16);
+    background: #0f172a;
+  }
+  #exportedVideoPlayer {
+    max-width: 100%;
+    max-height: 73vh;
+    border-radius: 6px;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.16);
+  }
+
   #loupe {
     display: none;
     position: fixed;
@@ -228,7 +304,6 @@
   }
   .hidden { display: none !important; }
 
-  /* Fullscreen recording mode */
   body.fs-active header,
   body.fs-active .left-controls,
   body.fs-active .stage-toolbar {
@@ -270,21 +345,21 @@
 
 <header>
   <div class="brand">
-    <span class="badge">EASS-Mark Live Testbed</span>
-    <h1>自定义图片盲同步水印嵌入 &amp; 手机屏摄视频解码测试平台</h1>
+    <span class="badge">EASS-Mark End-to-End</span>
+    <h1>在线图片水印嵌入 &amp; 录制视频盲解码提取导出平台</h1>
   </div>
   <div class="mode-switch">
-    <button id="tabCustomBtn" class="active-tab" onclick="switchMainTab('custom')">✨ 1. 上传自定义图片加水印 (支持录视频解码)</button>
-    <button id="tabBenchBtn" onclick="switchMainTab('bench')">📊 2. 20 组标准测试集浏览与主观盲测</button>
+    <button id="tabCustomBtn" class="active-tab" onclick="switchMainTab('custom')">✨ 1. 上传图片添加水印</button>
+    <button id="tabVideoBtn" onclick="switchMainTab('video')">🎬 2. 上传录制视频解码 &amp; 导出结果视频</button>
+    <button id="tabBenchBtn" onclick="switchMainTab('bench')">📊 3. 20 组标准测试集</button>
     <button id="btnLoupeGlobal" onclick="toggleLoupe()">🔍 4× 放大镜: 关</button>
-    <button id="btnZoomGlobal" onclick="toggleNativePixel()">1:1 原始像素: 关</button>
-    <button class="primary" onclick="toggleFs()">⛶ 全屏无边框投屏录制 (F)</button>
+    <button class="primary" onclick="toggleFs()">⛶ 全屏投屏录制 (F)</button>
   </div>
 </header>
 
 <div id="fsHud">
-  <span id="fsHudText">全屏无边框投屏中 — 请用手机斜拍局部画面录制视频</span>
-  <button onclick="hideFsHud8s()">隐藏此条 10 秒纯净录像</button>
+  <span>全屏无边框投屏中 — 请用手机或录屏软件录制局部画面</span>
+  <button onclick="hideFsHud10s()">隐藏此条 10s 纯净录制</button>
   <button onclick="exitFs()">退出全屏 (Esc)</button>
 </div>
 
@@ -296,13 +371,13 @@
     <div class="left-controls" style="display:flex;flex-direction:column;gap:14px;">
       <div class="card">
         <h3>
-          <span>第一步：选择要加水印的图片</span>
-          <span id="weightStatus" style="font-size:11.5px;color:var(--success);font-weight:600;">● GPU-1 模型权重已就绪</span>
+          <span>第一步：选择图片并嵌入盲同步水印</span>
+          <span style="font-size:11.5px;color:var(--success);font-weight:600;">● 嵌入模型就绪</span>
         </h3>
         <div class="drop-zone" id="dropZone" onclick="document.getElementById('filePicker').click()">
-          <div style="font-size:26px;margin-bottom:4px;">🖼️</div>
+          <div style="font-size:24px;margin-bottom:4px;">🖼️</div>
           <div style="font-weight:700;font-size:13.5px;color:var(--primary);">点击选择本地图片 或 拖拽图片到此处</div>
-          <div style="font-size:12px;color:var(--muted);margin-top:4px;">支持任意纯白文档、PPT、代码截图、聊天界面或网页 (PNG / JPG / WebP)</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">支持任意纯白文档、PPT、代码截图、聊天界面 (PNG / JPG / WebP)</div>
           <input type="file" id="filePicker" accept="image/*" style="display:none;" />
         </div>
         <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
@@ -312,66 +387,52 @@
         </div>
 
         <div class="field">
-          <label>第二步：输入要嵌入的 32-bit 水印信息（4 位字符 或 0x 十六进制）</label>
+          <label>嵌入的 32-bit 水印信息（4 位字符 或 0x 十六进制 ID）</label>
           <div style="display:flex;gap:8px;">
-            <input type="text" id="msgInput" value="EASS" maxlength="32" style="flex:1;font-weight:700;letter-spacing:0.5px;" placeholder="例如 EASS / DT01 / KUN8 / 0xCC689E08" />
+            <input type="text" id="msgInput" value="EASS" maxlength="32" style="flex:1;font-weight:700;" placeholder="例如 EASS / DT01 / KUN8" />
             <button id="btnRunEmbed" class="primary" onclick="runCustomEmbed()">⚡ 嵌入水印</button>
           </div>
-          <div class="code-pill" id="payloadPreview">
-            ASCII: "EASS" | HEX: 0x45415353<br>Bits: 01000101 01000001 01010011 01010011
-          </div>
+          <div class="code-pill" id="payloadPreview"></div>
         </div>
 
         <div class="field">
-          <label>嵌入强度档位（手机远距离或高压缩录制可选增强档）</label>
+          <label>嵌入强度档位</label>
           <select id="strengthSelect">
             <option value="1.0" selected>标准无痕档 (1.0×，PSNR > 40 dB，纯白背景 0 灰斑)</option>
-            <option value="1.25">手机录像抗抖动增强档 (1.25×，纯白背景依然严格 = 0)</option>
+            <option value="1.25">手机录像抗压缩增强档 (1.25×，纯白背景依然严格 = 0)</option>
           </select>
         </div>
 
         <div class="metrics-bar">
-          <div class="metric-box">
-            <div class="val" id="mPsnr">--</div>
-            <div class="lbl">画质 PSNR (dB)</div>
-          </div>
-          <div class="metric-box">
-            <div class="val" id="mWhiteZero" style="color:var(--success);">0.00</div>
-            <div class="lbl">白底最大残差 (/255)</div>
-          </div>
-          <div class="metric-box">
-            <div class="val" id="mActivePct">--</div>
-            <div class="lbl">笔画光晕激活率</div>
-          </div>
+          <div class="metric-box"><div class="val" id="mPsnr">--</div><div class="lbl">PSNR (dB)</div></div>
+          <div class="metric-box"><div class="val" id="mWhiteZero" style="color:var(--success);">0.00</div><div class="lbl">白底残差 (/255)</div></div>
+          <div class="metric-box"><div class="val" id="mActivePct">--</div><div class="lbl">笔画光晕率</div></div>
         </div>
 
         <div style="display:flex;gap:8px;margin-top:14px;">
-          <button id="btnDownloadWm" class="success-btn" style="flex:1.2;" disabled onclick="downloadWatermarkedPNG()">⬇ 下载含水印 PNG 原图</button>
-          <button id="btnFsCustom" class="accent" style="flex:1;" disabled onclick="toggleFs()">⛶ 全屏投屏录视频</button>
+          <button id="btnDownloadWm" class="success-btn" style="flex:1.1;" disabled onclick="downloadWatermarkedPNG()">⬇ 下载含水印 PNG</button>
+          <button id="btnFsCustom" class="accent" style="flex:1;" disabled onclick="toggleFs()">⛶ 全屏投屏录制</button>
         </div>
-        <div id="embedStatusMsg" style="font-size:12.2px;color:var(--muted);margin-top:8px;line-height:1.45;">
-          请选择一张图片并点击「⚡ 嵌入水印」，浏览器端将直接运行训练好的 EASS-Mark 神经网络生成无损含水印图（图片不上传第三方服务器，100% 保护隐私）。
+        <button style="width:100%;margin-top:8px;border-color:var(--primary);color:var(--primary);" onclick="switchMainTab('video')">
+          🎬 已录好屏幕或手机视频？点此进入第二步上传解码 →
+        </button>
+        <div id="embedStatusMsg" style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.45;">
+          图片在本地浏览器内完成神经网络水印嵌入，不上传外部服务器。
         </div>
-      </div>
-
-      <div class="card">
-        <h3>🎥 第三步：录制手机屏摄视频并发回解码</h3>
-        <ol class="steps-note">
-          <li>下载生成的含水印 PNG 原图打开，或直接点击上方 <strong>「⛶ 全屏投屏录视频」</strong>。</li>
-          <li>用手机对准屏幕<strong>内部局部区域（`<15%–30%` 无显示器黑边，可斜拍、缓慢平移运镜）</strong>录制一段 3–10 秒的 `.mp4` / `.mov` 视频。</li>
-          <li>将录好的视频文件发回对话框，我将在 `GPU 1` 上运行盲同步视频解码器，<strong>在视频左上角实时叠加解码出的嵌入字符/ID 与盲同步波形，并输出解码效果视频！</strong></li>
-        </ol>
       </div>
     </div>
 
     <div class="stage-card">
       <div class="stage-toolbar">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button id="viewBtnWm" class="active-toggle" onclick="setPreviewLayer('wm')">含水印图像 (用于投屏拍摄)</button>
+          <button id="viewBtnWm" class="active-toggle" onclick="setPreviewLayer('wm')">含水印图像 (用于投屏录制)</button>
           <button id="viewBtnDiff" onclick="setPreviewLayer('diff')">15× |ΔI| 残差热力图 (验证白底=0)</button>
           <button id="viewBtnClean" onclick="setPreviewLayer('clean')">原始无水印图</button>
         </div>
-        <div style="font-size:12.5px;color:var(--muted);" id="imgDimLabel">分辨率：等待载入</div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="btnZoomGlobal" onclick="toggleNativePixel()" style="padding:5px 10px;font-size:12px;">1:1 原始像素: 关</button>
+          <span style="font-size:12.5px;color:var(--muted);" id="imgDimLabel">等待载入</span>
+        </div>
       </div>
       <div class="canvas-area">
         <img id="mainPreviewImg" alt="Watermark Preview" />
@@ -380,7 +441,97 @@
   </div>
 </div>
 
-<!-- ==================== TAB 2: 20 PRE-GENERATED BENCHMARK SAMPLES ==================== -->
+<!-- ==================== TAB 2: UPLOAD RECORDED VIDEO, DECODE & EXPORT VIDEO ==================== -->
+<div class="container hidden" id="panelVideo">
+  <div class="grid-2col">
+    <div class="left-controls" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="card">
+        <h3>
+          <span>🎬 上传录制好的屏幕/手机视频盲解码</span>
+          <span id="ortModelBadge" style="font-size:11.5px;color:var(--primary);font-weight:600;">● ONNX 盲解码器</span>
+        </h3>
+
+        <div class="drop-zone" id="videoDropZone" onclick="document.getElementById('videoFilePicker').click()">
+          <div style="font-size:26px;margin-bottom:4px;">📹</div>
+          <div style="font-weight:700;font-size:13.5px;color:var(--primary);">点击选择录制好的视频 或 拖拽视频到此处</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">支持电脑录屏 &amp; 手机斜拍局部无边框视频 (.mp4 / .mov / .webm)</div>
+          <input type="file" id="videoFilePicker" accept="video/*" style="display:none;" />
+        </div>
+
+        <div style="display:flex;gap:6px;margin-top:10px;">
+          <button style="flex:1;font-size:12px;padding:7px 10px;" onclick="loadDemoHandheldVideo()">▶ 载入内置斜拍运镜局部视频示例 (嵌有 "EASS")</button>
+        </div>
+
+        <div class="field">
+          <label>多帧时域融合采样密度</label>
+          <select id="probeFramesSelect">
+            <option value="4">极速提取 (采样 4 个关键帧，约 4 秒)</option>
+            <option value="7" selected>标准多帧置信度融合 (采样 7 帧，推荐，约 7 秒)</option>
+            <option value="12">高精度抗强抖动融合 (采样 12 帧)</option>
+          </select>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button id="btnStartVideoDecode" class="primary" style="flex:1.15;" disabled onclick="startVideoBlindDecodeAndRender()">
+            🔍 提取水印并生成结果视频
+          </button>
+          <button id="btnExportResultVideo" class="success-btn" style="flex:1;" disabled onclick="downloadExportedResultVideo()">
+            ⬇ 导出提取结果视频
+          </button>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-bar" id="vidProgressBar"></div>
+        </div>
+        <div id="vidProgressText" style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.45;">
+          请先选择一段录制好的屏幕视频（或点击上方内置示例视频）。
+        </div>
+
+        <!-- Decoded Watermark Output Card -->
+        <div class="decoded-result-banner">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#cbd5e1;">
+            <span>提取出的嵌入水印信息 (Decoded Payload)</span>
+            <span id="resLockBadge" style="color:#eab308;font-weight:700;">等待解码</span>
+          </div>
+          <div class="decoded-main-text" id="resMainAscii">--</div>
+          <div style="font-size:12px;color:#e2e8f0;" id="resSubMetrics">
+            HEX: -- &nbsp;|&nbsp; 置信度: -- &nbsp;|&nbsp; 盲同步峰值 Z: --
+          </div>
+          <div class="bit-strip" id="resBitStrip"></div>
+        </div>
+
+        <!-- Live 2D Reciprocal Spectrum & Blindly Rectified Lattice Previews -->
+        <div class="diag-thumbs">
+          <div class="diag-box">
+            <canvas id="diagSpecCanvas" width="80" height="80"></canvas>
+            <div style="font-size:11.5px;font-weight:600;color:#334155;margin-top:4px;">2D 倒格矢共轭同步峰</div>
+          </div>
+          <div class="diag-box">
+            <canvas id="diagRectCanvas" width="256" height="256"></canvas>
+            <div style="font-size:11.5px;font-weight:600;color:#334155;margin-top:4px;">无边框盲几何透视校正图</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Video Stage: Live Top-Left HUD Rendering & Exported Video Playback -->
+    <div class="stage-card">
+      <div class="stage-toolbar">
+        <div style="font-weight:700;font-size:13.5px;color:#0f172a;" id="videoStageTitle">
+          提取结果视频预览（左上角实时叠加解码出的嵌入信息与盲同步状态）
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);" id="videoMetaLabel">尚未载入视频</div>
+      </div>
+      <div class="canvas-area" style="background:#0f172a;flex-direction:column;gap:10px;">
+        <video id="srcHiddenVideo" playsinline muted style="display:none;"></video>
+        <canvas id="videoRenderCanvas" width="960" height="540"></canvas>
+        <video id="exportedVideoPlayer" controls playsinline class="hidden"></video>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== TAB 3: 20 PRE-GENERATED BENCHMARK SAMPLES ==================== -->
 <div class="container hidden" id="panelBench">
   <div class="stage-card" style="flex:1;">
     <div class="stage-toolbar">
@@ -404,23 +555,42 @@
   </div>
 </div>
 
+<script src="ort.wasm.min.js"></script>
 <script src="eass_32b_weights.js"></script>
 <script src="eass_embedder_engine.js"></script>
+<script src="eass_decoder_engine.js"></script>
 <script>
-// ==================== STATE ====================
+// ==================== TAB SWITCHING & INIT ====================
 let activeMainTab = "custom";
 let loupeOn = false;
 let nativeOn = false;
-let curLayer = "wm";
 
-let cleanDataUrl = "";
-let wmDataUrl = "";
-let diffDataUrl = "";
-let currentWidth = 0;
-let currentHeight = 0;
-let cleanRgbaBuf = null;
+function switchMainTab(tab) {
+  activeMainTab = tab;
+  document.getElementById("panelCustom").classList.toggle("hidden", tab !== "custom");
+  document.getElementById("panelVideo").classList.toggle("hidden", tab !== "video");
+  document.getElementById("panelBench").classList.toggle("hidden", tab !== "bench");
+  document.getElementById("tabCustomBtn").classList.toggle("active-tab", tab === "custom");
+  document.getElementById("tabVideoBtn").classList.toggle("active-tab", tab === "video");
+  document.getElementById("tabBenchBtn").classList.toggle("active-tab", tab === "bench");
+  document.getElementById("loupe").style.display = "none";
+}
+
+function initBitStripEmpty() {
+  const strip = document.getElementById("resBitStrip");
+  strip.innerHTML = "";
+  for (let i = 0; i < 32; i++) {
+    const d = document.createElement("div");
+    d.className = "bit-cell";
+    d.textContent = "-";
+    strip.appendChild(d);
+  }
+}
+
+// ==================== TAB 1: IMAGE EMBEDDING ====================
+let cleanDataUrl = "", wmDataUrl = "", diffDataUrl = "";
+let currentWidth = 0, currentHeight = 0, cleanRgbaBuf = null;
 let lastEmbeddedTag = "EASS";
-
 const mainPreviewImg = document.getElementById("mainPreviewImg");
 const benchImg = document.getElementById("benchImg");
 const loupe = document.getElementById("loupe");
@@ -436,57 +606,36 @@ function updatePayloadPreview() {
 }
 document.getElementById("msgInput").addEventListener("input", updatePayloadPreview);
 
-function switchMainTab(tab) {
-  activeMainTab = tab;
-  document.getElementById("panelCustom").classList.toggle("hidden", tab !== "custom");
-  document.getElementById("panelBench").classList.toggle("hidden", tab !== "bench");
-  document.getElementById("tabCustomBtn").classList.toggle("active-tab", tab === "custom");
-  document.getElementById("tabBenchBtn").classList.toggle("active-tab", tab === "bench");
-  loupe.style.display = "none";
-}
-
 function rgbaToDataURL(rgba, w, h) {
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext("2d");
-  const imgData = new ImageData(new Uint8ClampedArray(rgba), w, h);
-  ctx.putImageData(imgData, 0, 0);
+  c.width = w; c.height = h;
+  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
   return c.toDataURL("image/png");
 }
 
 function loadImageElementToBuffer(imgEl, labelName, autoEmbed) {
   let w = imgEl.naturalWidth || imgEl.width;
   let h = imgEl.naturalHeight || imgEl.height;
-  // Cap ultra-huge >2560px photos slightly only if >2560 to keep browser responsive while keeping 1080p/2K native!
   const MAX_DIM = 2048;
   if (w > MAX_DIM || h > MAX_DIM) {
     const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
-    w = Math.round(w * ratio);
-    h = Math.round(h * ratio);
+    w = Math.round(w * ratio); h = Math.round(h * ratio);
   }
   const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
+  c.width = w; c.height = h;
   const ctx = c.getContext("2d");
   ctx.drawImage(imgEl, 0, 0, w, h);
-  const imgData = ctx.getImageData(0, 0, w, h);
-  currentWidth = w;
-  currentHeight = h;
-  cleanRgbaBuf = imgData.data;
+  currentWidth = w; currentHeight = h;
+  cleanRgbaBuf = ctx.getImageData(0, 0, w, h).data;
   cleanDataUrl = c.toDataURL("image/png");
-  wmDataUrl = "";
-  diffDataUrl = "";
-
-  document.getElementById("imgDimLabel").textContent = `图片：${labelName} (${w}×${h} px)`;
+  wmDataUrl = ""; diffDataUrl = "";
+  document.getElementById("imgDimLabel").textContent = `${labelName} (${w}×${h})`;
   mainPreviewImg.src = cleanDataUrl;
   setPreviewLayer("clean");
-  if (autoEmbed) {
-    setTimeout(runCustomEmbed, 40);
-  }
+  if (autoEmbed) setTimeout(runCustomEmbed, 40);
 }
 
-function handleFileObject(file) {
+function handleImageFile(file) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = e => {
@@ -496,18 +645,15 @@ function handleFileObject(file) {
   };
   reader.readAsDataURL(file);
 }
-
 document.getElementById("filePicker").addEventListener("change", e => {
-  if (e.target.files && e.target.files[0]) handleFileObject(e.target.files[0]);
+  if (e.target.files && e.target.files[0]) handleImageFile(e.target.files[0]);
 });
-
 const dz = document.getElementById("dropZone");
 dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
 dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
 dz.addEventListener("drop", e => {
-  e.preventDefault();
-  dz.classList.remove("dragover");
-  if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFileObject(e.dataTransfer.files[0]);
+  e.preventDefault(); dz.classList.remove("dragover");
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) handleImageFile(e.dataTransfer.files[0]);
 });
 
 function loadPresetSample(fname) {
@@ -518,15 +664,11 @@ function loadPresetSample(fname) {
 }
 
 function runCustomEmbed() {
-  if (!cleanRgbaBuf || !currentWidth) {
-    alert("请先选择一张图片（或点击上方示例图片）！");
-    return;
-  }
+  if (!cleanRgbaBuf || !currentWidth) return;
   const btn = document.getElementById("btnRunEmbed");
   const statusEl = document.getElementById("embedStatusMsg");
-  btn.disabled = true;
-  btn.textContent = "⏳ 嵌入中...";
-  statusEl.textContent = `正在运行 EASS-Mark 微晶格边缘吸附网络 (${currentWidth}×${currentHeight})...`;
+  btn.disabled = true; btn.textContent = "⏳ 嵌入中...";
+  statusEl.textContent = `正在运行 EASS-Mark 边缘吸附微晶格嵌入网络 (${currentWidth}×${currentHeight})...`;
 
   setTimeout(() => {
     try {
@@ -543,32 +685,25 @@ function runCustomEmbed() {
       document.getElementById("mPsnr").textContent = res.psnr;
       document.getElementById("mWhiteZero").textContent = res.flatWhiteMaxDiff;
       document.getElementById("mActivePct").textContent = res.activePct + "%";
-
       document.getElementById("btnDownloadWm").disabled = false;
       document.getElementById("btnFsCustom").disabled = false;
       setPreviewLayer("wm");
-
-      statusEl.innerHTML = `<strong style="color:var(--success);">✓ 水印嵌入完成（耗时 ${dt}s）！</strong> 已嵌入信息 <strong>"${res.payloadInfo.ascii}" (${res.payloadInfo.hex})</strong>，纯白平坦背景最大修改量为 <strong>${res.flatWhiteMaxDiff}/255</strong>。现在可下载 PNG 或点击全屏投屏并用手机录制局部斜拍视频！`;
+      statusEl.innerHTML = `<strong style="color:var(--success);">✓ 水印嵌入完成 (${dt}s)！</strong> 已嵌入 <strong>"${res.payloadInfo.ascii}" (${res.payloadInfo.hex})</strong>，白底最大残差 <strong>${res.flatWhiteMaxDiff}/255</strong>。可全屏录制视频后切到「2. 上传录制视频解码」！`;
     } catch (err) {
-      console.error(err);
       statusEl.textContent = "嵌入出错：" + err.message;
     } finally {
-      btn.disabled = false;
-      btn.textContent = "⚡ 嵌入水印";
+      btn.disabled = false; btn.textContent = "⚡ 嵌入水印";
     }
   }, 30);
 }
 
 function setPreviewLayer(layer) {
-  curLayer = layer;
   document.getElementById("viewBtnWm").classList.toggle("active-toggle", layer === "wm");
   document.getElementById("viewBtnDiff").classList.toggle("active-toggle", layer === "diff");
   document.getElementById("viewBtnClean").classList.toggle("active-toggle", layer === "clean");
-
   if (layer === "wm" && wmDataUrl) mainPreviewImg.src = wmDataUrl;
   else if (layer === "diff" && diffDataUrl) mainPreviewImg.src = diffDataUrl;
   else if (cleanDataUrl) mainPreviewImg.src = cleanDataUrl;
-  loupe.style.backgroundImage = `url('${mainPreviewImg.src}')`;
 }
 
 function downloadWatermarkedPNG() {
@@ -579,7 +714,316 @@ function downloadWatermarkedPNG() {
   a.click();
 }
 
-// ==================== BENCHMARK TAB 2 ====================
+// ==================== TAB 2: VIDEO UPLOAD, BLIND DECODING & RESULT VIDEO EXPORT ====================
+const srcVideo = document.getElementById("srcHiddenVideo");
+const renderCanvas = document.getElementById("videoRenderCanvas");
+const renderCtx = renderCanvas.getContext("2d");
+const exportedPlayer = document.getElementById("exportedVideoPlayer");
+const diagSpecCanvas = document.getElementById("diagSpecCanvas");
+const diagRectCanvas = document.getElementById("diagRectCanvas");
+
+let loadedVideoUrl = "";
+let loadedVideoName = "video";
+let exportedBlobUrl = "";
+let exportedExt = "mp4";
+let isDecodingVideo = false;
+
+function seekVideoTo(videoEl, timeSec) {
+  return new Promise((resolve, reject) => {
+    const clamped = Math.max(0, Math.min(timeSec, Math.max(0, (videoEl.duration || 1) - 0.02)));
+    const onSeeked = () => {
+      videoEl.removeEventListener("seeked", onSeeked);
+      resolve();
+    };
+    videoEl.addEventListener("seeked", onSeeked);
+    videoEl.currentTime = clamped;
+  });
+}
+
+async function loadVideoSourceUrl(url, displayName) {
+  if (loadedVideoUrl && loadedVideoUrl.startsWith("blob:")) {
+    URL.revokeObjectURL(loadedVideoUrl);
+  }
+  loadedVideoUrl = url;
+  loadedVideoName = displayName.replace(/\.[^.]+$/, "");
+
+  exportedPlayer.classList.add("hidden");
+  renderCanvas.classList.remove("hidden");
+  document.getElementById("btnExportResultVideo").disabled = true;
+
+  await new Promise((resolve, reject) => {
+    srcVideo.onloadeddata = () => resolve();
+    srcVideo.onerror = () => reject(new Error("视频格式无法读取，请尝试 MP4 / MOV / WebM 格式。"));
+    srcVideo.src = url;
+    srcVideo.load();
+  });
+
+  const vw = srcVideo.videoWidth || 960;
+  const vh = srcVideo.videoHeight || 540;
+  const dur = srcVideo.duration || 0;
+  // Cap output canvas to max 1280px wide so real-time MediaRecorder encoding stays crisp & smooth
+  const maxOutW = 1280;
+  const outScale = vw > maxOutW ? maxOutW / vw : 1.0;
+  renderCanvas.width = Math.round((vw * outScale) / 2) * 2;
+  renderCanvas.height = Math.round((vh * outScale) / 2) * 2;
+
+  await seekVideoTo(srcVideo, Math.min(0.1, dur * 0.05));
+  renderCtx.drawImage(srcVideo, 0, 0, renderCanvas.width, renderCanvas.height);
+
+  document.getElementById("videoMetaLabel").textContent =
+    `${displayName} (${vw}×${vh}, ${dur.toFixed(1)}s)`;
+  document.getElementById("btnStartVideoDecode").disabled = false;
+  document.getElementById("vidProgressBar").style.width = "0%";
+  document.getElementById("vidProgressText").innerHTML =
+    `已载入视频 <strong>${displayName}</strong>，点击 <strong>「🔍 提取水印并生成结果视频」</strong> 开始多尺度频域盲同步解码。`;
+}
+
+document.getElementById("videoFilePicker").addEventListener("change", e => {
+  if (e.target.files && e.target.files[0]) {
+    const f = e.target.files[0];
+    loadVideoSourceUrl(URL.createObjectURL(f), f.name).catch(err => alert(err.message));
+  }
+});
+
+const vdz = document.getElementById("videoDropZone");
+vdz.addEventListener("dragover", e => { e.preventDefault(); vdz.classList.add("dragover"); });
+vdz.addEventListener("dragleave", () => vdz.classList.remove("dragover"));
+vdz.addEventListener("drop", e => {
+  e.preventDefault(); vdz.classList.remove("dragover");
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+    const f = e.dataTransfer.files[0];
+    loadVideoSourceUrl(URL.createObjectURL(f), f.name).catch(err => alert(err.message));
+  }
+});
+
+function loadDemoHandheldVideo() {
+  loadVideoSourceUrl("demo_handheld_input.mp4", "demo_handheld_input.mp4")
+    .then(() => startVideoBlindDecodeAndRender())
+    .catch(err => alert("示例视频加载失败：" + err.message));
+}
+
+function updateDecodedBannerUI(cumLogits, bestZ, bestScaleStr, specRgba80, rectRgba256) {
+  const info = window.EASSDecoderEngine.logitsToPayloadInfo(cumLogits);
+  document.getElementById("resMainAscii").textContent = `"${info.ascii}"  (${info.hex})`;
+  document.getElementById("resLockBadge").textContent = bestZ >= 2.1 ? "✓ 盲同步已锁定" : "同步搜索中";
+  document.getElementById("resLockBadge").style.color = bestZ >= 2.1 ? "#4ade80" : "#eab308";
+  document.getElementById("resSubMetrics").innerHTML =
+    `HEX: <strong>${info.hex}</strong> &nbsp;|&nbsp; 比特置信度: <strong>${info.confidencePct}%</strong> &nbsp;|&nbsp; 锁相峰 Z: <strong>${bestZ.toFixed(2)}σ</strong> (${bestScaleStr})`;
+
+  const cells = document.getElementById("resBitStrip").children;
+  for (let i = 0; i < 32; i++) {
+    cells[i].textContent = info.bits[i];
+    cells[i].style.background = info.bits[i] === 1 ? "#16a34a" : "#0284c7";
+  }
+
+  if (specRgba80) {
+    diagSpecCanvas.getContext("2d").putImageData(new ImageData(specRgba80, 80, 80), 0, 0);
+  }
+  if (rectRgba256) {
+    diagRectCanvas.getContext("2d").putImageData(new ImageData(rectRgba256, 256, 256), 0, 0);
+  }
+  return info;
+}
+
+async function startVideoBlindDecodeAndRender() {
+  if (isDecodingVideo || !loadedVideoUrl) return;
+  isDecodingVideo = true;
+
+  const btnDec = document.getElementById("btnStartVideoDecode");
+  const btnExp = document.getElementById("btnExportResultVideo");
+  const pBar = document.getElementById("vidProgressBar");
+  const pTxt = document.getElementById("vidProgressText");
+  const ortBadge = document.getElementById("ortModelBadge");
+
+  btnDec.disabled = true;
+  btnExp.disabled = true;
+  exportedPlayer.classList.add("hidden");
+  renderCanvas.classList.remove("hidden");
+
+  try {
+    pTxt.textContent = "正在初始化 ONNX Runtime Web 盲同步神经网络模型 (首次加载约 1–2 秒)...";
+    pBar.style.width = "6%";
+    await window.EASSDecoderEngine.initSessions(window.ort, "");
+    ortBadge.textContent = "● ONNX 盲解码器已就绪";
+    ortBadge.style.color = "var(--success)";
+
+    const vw = srcVideo.videoWidth;
+    const vh = srcVideo.videoHeight;
+    const dur = Math.max(0.2, srcVideo.duration || 2.0);
+    const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "14", 10);
+    const offCropCanvas = document.createElement("canvas");
+
+    // Step 1: Fast Multi-Scale Auto-Zoom Calibration on center anchor frame (35% of video)
+    // Covers 1:1 native screen recordings ("native_center") AND close-up / wide phone shots in ~1.4s!
+    const candidateScales = ["native_center", 256, 384, 540];
+    let bestScale = 256;
+    let bestCalibScore = -1e9;
+
+    pTxt.textContent = "阶段 1/3：正在多尺度频域盲搜索最佳屏幕-相机缩放比例...";
+    await seekVideoTo(srcVideo, dur * 0.35);
+    const cumLogits = new Float64Array(32);
+    let bestZGlobal = 0.0;
+
+    for (let si = 0; si < candidateScales.length; si++) {
+      const sc = candidateScales[si];
+      pBar.style.width = `${6 + Math.round(((si + 1) / candidateScales.length) * 18)}%`;
+      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sc, offCropCanvas);
+      const pr = await window.EASSDecoderEngine.probeScaleLock256(rgb256, window.ort, "");
+      if (pr.probeScore > bestCalibScore) {
+        bestCalibScore = pr.probeScore;
+        bestScale = sc;
+      }
+      await new Promise(r => setTimeout(r, 0));
+    }
+
+    // Step 2: Temporal Keyframe Blind Decoding across the full video duration at locked scale (+ neighbor scale)
+    const frameTimeline = [];
+    for (let i = 0; i < nProbes; i++) {
+      const tSec = ((i + 0.5) / nProbes) * dur;
+      await seekVideoTo(srcVideo, tSec);
+      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, bestScale, offCropCanvas);
+      const dec = await window.EASSDecoderEngine.decodeCrop256(rgb256, window.ort, "");
+
+      const w = Math.max(0.08, Math.pow(Math.max(0.0, dec.zSync - 1.4), 1.5));
+      for (let b = 0; b < 32; b++) cumLogits[b] += w * dec.logits[b];
+      if (dec.zSync > bestZGlobal) bestZGlobal = dec.zSync;
+
+      const curInfo = updateDecodedBannerUI(cumLogits, Math.max(bestZGlobal, dec.zSync), String(bestScale), dec.specRgba80, dec.rectRgba256);
+
+      // Snapshot diagnostic canvases for timeline interpolation
+      const scSnap = document.createElement("canvas");
+      scSnap.width = 80; scSnap.height = 80;
+      scSnap.getContext("2d").putImageData(new ImageData(dec.specRgba80, 80, 80), 0, 0);
+
+      const rcSnap = document.createElement("canvas");
+      rcSnap.width = 256; rcSnap.height = 256;
+      rcSnap.getContext("2d").putImageData(new ImageData(dec.rectRgba256, 256, 256), 0, 0);
+
+      frameTimeline.push({
+        tSec,
+        zSync: dec.zSync,
+        specCanvas: scSnap,
+        rectCanvas: rcSnap,
+      });
+
+      renderCtx.drawImage(srcVideo, 0, 0, renderCanvas.width, renderCanvas.height);
+      window.EASSDecoderEngine.drawTopLeftHudCanvas(renderCtx, renderCanvas.width, renderCanvas.height, {
+        info: curInfo,
+        zSync: dec.zSync,
+        scaleName: bestScale === "native_center" ? "1:1 Screen" : `${bestScale}p Auto`,
+        timeStr: `${tSec.toFixed(1)}s / ${dur.toFixed(1)}s`,
+        specCanvas: scSnap,
+        rectCanvas: rcSnap,
+      });
+
+      const pct = 28 + Math.round(((i + 1) / nProbes) * 37);
+      pBar.style.width = `${pct}%`;
+      pTxt.innerHTML = `阶段 2/3：正在盲解码第 <strong>${i + 1}/${nProbes}</strong> 个采样帧 — 当前融合结果：<strong>"${curInfo.ascii}" (${curInfo.hex})</strong>`;
+      await new Promise(r => setTimeout(r, 0));
+    }
+
+    const finalInfo = window.EASSDecoderEngine.logitsToPayloadInfo(cumLogits);
+
+    // Step 3: Record Full Annotated Result Video with Top-Left Embedded Info Overlay!
+    pTxt.innerHTML = `阶段 3/3：正在合成左上角带解码信息 <strong>"${finalInfo.ascii}"</strong> 的完整提取结果视频...`;
+    const mimeCandidates = [
+      { mime: "video/mp4;codecs=avc1.42E01E", ext: "mp4" },
+      { mime: "video/mp4", ext: "mp4" },
+      { mime: "video/webm;codecs=vp9", ext: "webm" },
+      { mime: "video/webm;codecs=vp8", ext: "webm" },
+      { mime: "video/webm", ext: "webm" },
+    ];
+    let chosenMime = { mime: "", ext: "webm" };
+    if (window.MediaRecorder) {
+      for (const mc of mimeCandidates) {
+        if (MediaRecorder.isTypeSupported(mc.mime)) {
+          chosenMime = mc;
+          break;
+        }
+      }
+    }
+
+    const stream = renderCanvas.captureStream(30);
+    const chunks = [];
+    const recorder = new MediaRecorder(
+      stream,
+      chosenMime.mime ? { mimeType: chosenMime.mime, videoBitsPerSecond: 6000000 } : { videoBitsPerSecond: 6000000 }
+    );
+    recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    const recStopPromise = new Promise(resolve => { recorder.onstop = resolve; });
+
+    await seekVideoTo(srcVideo, 0.0);
+    recorder.start(100);
+    srcVideo.muted = true;
+    await srcVideo.play();
+
+    await new Promise(resolve => {
+      function renderLoop() {
+        if (srcVideo.paused || srcVideo.ended) {
+          resolve();
+          return;
+        }
+        const ct = srcVideo.currentTime;
+        // Find nearest keyframe diagnostic snapshot
+        let nearest = frameTimeline[0];
+        let bestDt = 1e9;
+        for (const kf of frameTimeline) {
+          const dt = Math.abs(kf.tSec - ct);
+          if (dt < bestDt) { bestDt = dt; nearest = kf; }
+        }
+
+        renderCtx.drawImage(srcVideo, 0, 0, renderCanvas.width, renderCanvas.height);
+        window.EASSDecoderEngine.drawTopLeftHudCanvas(renderCtx, renderCanvas.width, renderCanvas.height, {
+          info: finalInfo,
+          zSync: nearest ? nearest.zSync : bestZGlobal,
+          scaleName: bestScale === "native_center" ? "1:1 Screen" : `${bestScale}p Auto`,
+          timeStr: `${ct.toFixed(1)}s / ${dur.toFixed(1)}s`,
+          specCanvas: nearest ? nearest.specCanvas : diagSpecCanvas,
+          rectCanvas: nearest ? nearest.rectCanvas : diagRectCanvas,
+        });
+
+        const rPct = 65 + Math.min(34, Math.round((ct / dur) * 34));
+        pBar.style.width = `${rPct}%`;
+        requestAnimationFrame(renderLoop);
+      }
+      requestAnimationFrame(renderLoop);
+    });
+
+    recorder.stop();
+    await recStopPromise;
+
+    const blob = new Blob(chunks, { type: chosenMime.mime || "video/webm" });
+    if (exportedBlobUrl) URL.revokeObjectURL(exportedBlobUrl);
+    exportedBlobUrl = URL.createObjectURL(blob);
+    exportedExt = chosenMime.ext;
+
+    renderCanvas.classList.add("hidden");
+    exportedPlayer.src = exportedBlobUrl;
+    exportedPlayer.classList.remove("hidden");
+    exportedPlayer.play().catch(() => {});
+
+    pBar.style.width = "100%";
+    btnExp.disabled = false;
+    btnExp.textContent = `⬇ 导出提取结果视频 (.${exportedExt})`;
+    pTxt.innerHTML = `<strong style="color:var(--success);">✓ 提取与视频合成全部完成！</strong> 成功提取嵌入水印：<strong>"${finalInfo.ascii}" (${finalInfo.hex})</strong>，点击上方绿色按钮即可下载左上角带提取结果的视频文件！`;
+  } catch (err) {
+    console.error(err);
+    pTxt.innerHTML = `<span style="color:#dc2626;">解码出错：${err.message}</span>`;
+  } finally {
+    isDecodingVideo = false;
+    btnDec.disabled = false;
+  }
+}
+
+function downloadExportedResultVideo() {
+  if (!exportedBlobUrl) return;
+  const a = document.createElement("a");
+  a.href = exportedBlobUrl;
+  a.download = `${loadedVideoName}_EASS_decoded.${exportedExt}`;
+  a.click();
+}
+
+// ==================== TAB 3: 20 BENCHMARK SAMPLES ====================
 const BENCH_LIST = [
   { id: "doc_white_00", dom: "doc_white", file: "eass_doc_white_00.png" },
   { id: "doc_white_01", dom: "doc_white", file: "eass_doc_white_01.png" },
@@ -602,9 +1046,7 @@ const BENCH_LIST = [
   { id: "web_hybrid_03", dom: "web_hybrid", file: "eass_web_hybrid_03.png" },
   { id: "web_hybrid_04", dom: "web_hybrid", file: "eass_web_hybrid_04.png" }
 ];
-let benchFiltered = [...BENCH_LIST];
-let benchIdx = 0;
-
+let benchFiltered = [...BENCH_LIST], benchIdx = 0;
 function renderBench() {
   const s = benchFiltered[benchIdx];
   benchImg.src = s.file;
@@ -614,18 +1056,13 @@ function filterBench(dom, btnEl) {
   document.querySelectorAll("#benchDomainTabs button").forEach(b => b.classList.remove("active-toggle"));
   btnEl.classList.add("active-toggle");
   benchFiltered = dom === "all" ? [...BENCH_LIST] : BENCH_LIST.filter(x => x.dom === dom);
-  benchIdx = 0;
-  renderBench();
+  benchIdx = 0; renderBench();
 }
-function stepBench(d) {
-  benchIdx = (benchIdx + d + benchFiltered.length) % benchFiltered.length;
-  renderBench();
-}
+function stepBench(d) { benchIdx = (benchIdx + d + benchFiltered.length) % benchFiltered.length; renderBench(); }
 function downloadBenchCurrent() {
-  const s = benchFiltered[benchIdx];
   const a = document.createElement("a");
-  a.href = s.file;
-  a.download = s.file;
+  a.href = benchFiltered[benchIdx].file;
+  a.download = benchFiltered[benchIdx].file;
   a.click();
 }
 
@@ -637,20 +1074,13 @@ function toggleLoupe() {
   b.classList.toggle("active-toggle", loupeOn);
   if (!loupeOn) loupe.style.display = "none";
 }
-
 function attachLoupe(imgEl) {
   imgEl.addEventListener("mousemove", e => {
     if (!loupeOn || !imgEl.src) return;
     const rect = imgEl.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
-      loupe.style.display = "none";
-      return;
-    }
-    const zoom = 4;
-    const nw = imgEl.naturalWidth || 1024;
-    const nh = imgEl.naturalHeight || 1024;
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) { loupe.style.display = "none"; return; }
+    const zoom = 4, nw = imgEl.naturalWidth || 1024, nh = imgEl.naturalHeight || 1024;
     loupe.style.display = "block";
     loupe.style.backgroundImage = `url('${imgEl.src}')`;
     loupe.style.left = `${e.clientX + 20}px`;
@@ -673,9 +1103,9 @@ function toggleNativePixel() {
 }
 
 async function toggleFs() {
-  if (document.body.classList.contains("fs-active")) {
-    exitFs();
-  } else {
+  if (document.body.classList.contains("fs-active")) exitFs();
+  else {
+    if (activeMainTab === "video") switchMainTab("custom");
     if (activeMainTab === "custom" && wmDataUrl) setPreviewLayer("wm");
     document.body.classList.add("fs-active");
     if (document.documentElement.requestFullscreen) {
@@ -689,7 +1119,7 @@ async function exitFs() {
     try { await document.exitFullscreen(); } catch (_) {}
   }
 }
-function hideFsHud8s() {
+function hideFsHud10s() {
   const h = document.getElementById("fsHud");
   h.style.opacity = "0";
   setTimeout(() => { h.style.opacity = "1"; }, 10000);
@@ -705,8 +1135,8 @@ document.addEventListener("keydown", e => {
   else if (activeMainTab === "bench" && e.key === "ArrowLeft") stepBench(-1);
 });
 
-// Auto-load default white document sample on first open so user sees instant live demo
 window.addEventListener("DOMContentLoaded", () => {
+  initBitStripEmpty();
   updatePayloadPreview();
   renderBench();
   loadPresetSample("eass_doc_white_00.png");
