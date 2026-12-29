@@ -1,0 +1,127 @@
+{
+  "payload_bits": 32,
+  "payload_ascii": "EASS",
+  "ground_truth_bits": "01100110100011001111111111010000",
+  "samples": [
+    {
+      "id": "doc_white_00",
+      "domain": "doc_white",
+      "file": "eass_doc_white_00.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "doc_white_01",
+      "domain": "doc_white",
+      "file": "eass_doc_white_01.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "doc_white_02",
+      "domain": "doc_white",
+      "file": "eass_doc_white_02.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "doc_white_03",
+      "domain": "doc_white",
+      "file": "eass_doc_white_03.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "doc_white_04",
+      "domain": "doc_white",
+      "file": "eass_doc_white_04.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "code_ui_00",
+      "domain": "code_ui",
+      "file": "eass_code_ui_00.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "code_ui_01",
+      "domain": "code_ui",
+      "file": "eass_code_ui_01.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "code_ui_02",
+      "domain": "code_ui",
+      "file": "eass_code_ui_02.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "code_ui_03",
+      "domain": "code_ui",
+      "file": "eass_code_ui_03.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "code_ui_04",
+      "domain": "code_ui",
+      "file": "eass_code_ui_04.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "chart_diagram_00",
+      "domain": "chart_diagram",
+      "file": "eass_chart_diagram_00.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "chart_diagram_01",
+      "domain": "chart_diagram",
+      "file": "eass_chart_diagram_01.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "chart_diagram_02",
+      "domain": "chart_diagram",
+      "file": "eass_chart_diagram_02.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "chart_diagram_03",
+      "domain": "chart_diagram",
+      "file": "eass_chart_diagram_03.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "chart_diagram_04",
+      "domain": "chart_diagram",
+      "file": "eass_chart_diagram_04.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "web_hybrid_00",
+      "domain": "web_hybrid",
+      "file": "eass_web_hybrid_00.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "web_hybrid_01",
+      "domain": "web_hybrid",
+      "file": "eass_web_hybrid_01.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "web_hybrid_02",
+      "domain": "web_hybrid",
+      "file": "eass_web_hybrid_02.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "web_hybrid_03",
+      "domain": "web_hybrid",
+      "file": "eass_web_hybrid_03.png",
+      "lattice_scale": 1
+    },
+    {
+      "id": "web_hybrid_04",
+      "domain": "web_hybrid",
+      "file": "eass_web_hybrid_04.png",
+      "lattice_scale": 1
+    }
+  ]
+}

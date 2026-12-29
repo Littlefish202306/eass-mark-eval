@@ -504,28 +504,73 @@
    * scaled so the frame's short side equals `shortSide` (covering both close-up phone recordings
    * AND full-screen desktop screen recordings!).
    */
-  function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas, applyWhiteBalance) {
+  function findBestTextCenters(sourceEl, srcW, srcH, tmpCanvas) {
+    // Fast 160x120 gradient scan (<2ms) to locate stroke-rich regions (including right-pane non-fullscreen browser recordings!)
+    const tw = 160, th = 120;
+    const c = tmpCanvas || document.createElement("canvas");
+    c.width = tw;
+    c.height = th;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(sourceEl, 0, 0, srcW, srcH, 0, 0, tw, th);
+    const d = ctx.getImageData(0, 0, tw, th).data;
+    const gray = new Float32Array(tw * th);
+    for (let i = 0; i < tw * th; i++) {
+      gray[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255.0;
+    }
+
+    const candidates = [
+      { fx: 0.50, fy: 0.50, tag: "Center" },
+      { fx: 0.65, fy: 0.53, tag: "RightStage" },
+      { fx: 0.50, fy: 0.36, tag: "Upper" },
+      { fx: 0.50, fy: 0.64, tag: "Lower" },
+      { fx: 0.36, fy: 0.50, tag: "Left" },
+    ];
+    for (const cand of candidates) {
+      const cx = Math.round(cand.fx * tw);
+      const cy = Math.round(cand.fy * th);
+      const rx = 22, ry = 18;
+      let activeCnt = 0, cnt = 0;
+      for (let y = Math.max(1, cy - ry); y < Math.min(th - 1, cy + ry); y++) {
+        for (let x = Math.max(1, cx - rx); x < Math.min(tw - 1, cx + rx); x++) {
+          const gx = Math.abs(gray[y * tw + x + 1] - gray[y * tw + x - 1]);
+          const gy = Math.abs(gray[(y + 1) * tw + x] - gray[(y - 1) * tw + x]);
+          if (gx + gy > 0.045) activeCnt++;
+          cnt++;
+        }
+      }
+      // Stroke occupancy fraction ignores single outer window borders and locks onto dense text/code interiors!
+      cand.score = (activeCnt / Math.max(1, cnt)) * (cand.tag === "Center" ? 1.04 : 1.0);
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates.slice(0, 3);
+  }
+
+  function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas, applyWhiteBalance, centerFrac) {
     const c = offCanvas || document.createElement("canvas");
     c.width = 256;
     c.height = 256;
     const ctx = c.getContext("2d", { willReadFrequently: true });
+    const fx = centerFrac ? centerFrac[0] : 0.5;
+    const fy = centerFrac ? centerFrac[1] : 0.5;
 
+    let cropSrcW = 256.0, cropSrcH = 256.0;
     if (shortSide === "native_center") {
-      // Direct 1:1 pixel center crop (ideal for 1080p/2K native screen recordings!)
-      const cw = Math.min(256, srcW), ch = Math.min(256, srcH);
-      const sx = Math.max(0, Math.floor((srcW - cw) / 2));
-      const sy = Math.max(0, Math.floor((srcH - ch) / 2));
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.drawImage(sourceEl, sx, sy, cw, ch, 0, 0, cw, ch);
+      cropSrcW = Math.min(256, srcW);
+      cropSrcH = Math.min(256, srcH);
+    } else if (shortSide === "native_0.65x") {
+      cropSrcW = Math.min(394, srcW);
+      cropSrcH = Math.min(394, srcH);
     } else {
       const scale = shortSide / Math.min(srcW, srcH);
-      const cropSrcW = 256.0 / scale;
-      const cropSrcH = 256.0 / scale;
-      const sx = Math.max(0, (srcW - cropSrcW) * 0.5);
-      const sy = Math.max(0, (srcH - cropSrcH) * 0.5);
-      ctx.drawImage(sourceEl, sx, sy, Math.min(srcW, cropSrcW), Math.min(srcH, cropSrcH), 0, 0, 256, 256);
+      cropSrcW = Math.min(srcW, 256.0 / scale);
+      cropSrcH = Math.min(srcH, 256.0 / scale);
     }
+
+    const sx = Math.max(0, Math.min(srcW - cropSrcW, fx * srcW - cropSrcW * 0.5));
+    const sy = Math.max(0, Math.min(srcH - cropSrcH, fy * srcH - cropSrcH * 0.5));
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.drawImage(sourceEl, sx, sy, cropSrcW, cropSrcH, 0, 0, 256, 256);
 
     const rgba = ctx.getImageData(0, 0, 256, 256).data;
     const NN = 256 * 256;
@@ -537,29 +582,51 @@
     }
 
     if (applyWhiteBalance) {
-      // Fast 16x16 block 95th-percentile local screen paper white-balance (restores 0.60 camera gray -> 1.0 white)
-      for (let ch = 0; ch < 3; ch++) {
-        const base = ch * NN;
-        let maxEnv = 0.28;
-        // Sample 92nd-percentile bright paper level across crop
-        const hist = new Uint32Array(64);
-        for (let i = 0; i < NN; i++) {
-          const b = Math.min(63, Math.max(0, Math.floor(rgb[base + i] * 63.99)));
-          hist[b]++;
+      // Full black-floor + white-paper dynamic-range restoration ([0.06..0.60] -> [0.00..1.00])
+      // with dark-mode IDE guard (median luma < 0.32 => dark background, do not stretch!)
+      const lumaHist = new Uint32Array(128);
+      for (let i = 0; i < NN; i++) {
+        const lum = 0.299 * rgb[i] + 0.587 * rgb[NN + i] + 0.114 * rgb[2 * NN + i];
+        lumaHist[Math.min(127, Math.max(0, Math.floor(lum * 127.99)))]++;
+      }
+      let accM = 0, medianLum = 0.5;
+      for (let b = 0; b < 128; b++) {
+        accM += lumaHist[b];
+        if (accM >= (NN >> 1)) {
+          medianLum = (b + 0.5) / 128.0;
+          break;
         }
-        let acc = 0;
-        const target = Math.floor(NN * 0.90);
-        for (let b = 0; b < 64; b++) {
-          acc += hist[b];
-          if (acc >= target) {
-            maxEnv = Math.max(0.28, (b + 0.5) / 64.0);
+      }
+      if (medianLum >= 0.32) {
+        let accL = 0, blackFloor = 0.0;
+        const tgtLow = Math.floor(NN * 0.02);
+        for (let b = 0; b < 128; b++) {
+          accL += lumaHist[b];
+          if (accL >= tgtLow) {
+            blackFloor = Math.min(0.32, b / 128.0);
             break;
           }
         }
-        if (maxEnv < 0.94) {
-          const inv = 1.0 / maxEnv;
+        for (let ch = 0; ch < 3; ch++) {
+          const base = ch * NN;
+          const hist = new Uint32Array(128);
           for (let i = 0; i < NN; i++) {
-            rgb[base + i] = Math.min(1.0, rgb[base + i] * inv);
+            hist[Math.min(127, Math.max(0, Math.floor(rgb[base + i] * 127.99)))]++;
+          }
+          let acc = 0, whitePt = 0.98;
+          const tgtHigh = Math.floor(NN * 0.88);
+          for (let b = 0; b < 128; b++) {
+            acc += hist[b];
+            if (acc >= tgtHigh) {
+              whitePt = Math.max(blackFloor + 0.28, (b + 0.5) / 128.0);
+              break;
+            }
+          }
+          if (whitePt < 0.95 || blackFloor > 0.02) {
+            const invSpan = 1.0 / Math.max(0.28, whitePt - blackFloor);
+            for (let i = 0; i < NN; i++) {
+              rgb[base + i] = Math.min(1.0, Math.max(0.0, (rgb[base + i] - blackFloor) * invSpan));
+            }
           }
         }
       }
@@ -595,22 +662,135 @@
     return { isLocked, consistencyPct, topQZ };
   }
 
+  const BCH_ALPH = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-";
+  const BCH_GEN = 0x769;
+  let bchSyndTable = null;
+
+  function bchSyndrome32(word32) {
+    let rem = word32 >>> 1;
+    for (let i = 30; i >= 10; i--) {
+      if ((rem >>> i) & 1) rem ^= (BCH_GEN << (i - 10));
+    }
+    let pop = 0;
+    for (let i = 0; i < 32; i++) pop ^= (word32 >>> i) & 1;
+    return (((rem & 0x3ff) << 1) | pop) >>> 0; // 11-bit syndrome in [0..2047]
+  }
+
+  function getBchSyndromeTable() {
+    if (bchSyndTable) return bchSyndTable;
+    bchSyndTable = new Int32Array(2048);
+    bchSyndTable.fill(-1);
+    bchSyndTable[0] = 0;
+    for (let i = 0; i < 32; i++) {
+      const e1 = (1 << i) >>> 0;
+      bchSyndTable[bchSyndrome32(e1)] = e1;
+    }
+    for (let i = 0; i < 32; i++) {
+      for (let j = i + 1; j < 32; j++) {
+        const e2 = ((1 << i) | (1 << j)) >>> 0;
+        const syn = bchSyndrome32(e2);
+        if (bchSyndTable[syn] === -1) bchSyndTable[syn] = e2;
+      }
+    }
+    return bchSyndTable;
+  }
+
+  function softDecodeBCH32(logits) {
+    const tbl = getBchSyndromeTable();
+    let hardWord = 0;
+    const order = [];
+    for (let i = 0; i < 32; i++) {
+      if (logits[i] >= 0.0) hardWord = (hardWord | (1 << (31 - i))) >>> 0;
+      order.push({ idx: i, mag: Math.abs(logits[i]) });
+    }
+    order.sort((a, b) => a.mag - b.mag); // 6 least-confident bits first!
+
+    let bestScore = -1e18;
+    let bestCw = hardWord;
+    let foundValid = false;
+
+    for (let mask = 0; mask < 64; mask++) {
+      let cand = hardWord;
+      for (let k = 0; k < 6; k++) {
+        if ((mask >>> k) & 1) {
+          const bitPos = 31 - order[k].idx;
+          cand = (cand ^ (1 << bitPos)) >>> 0;
+        }
+      }
+      const syn = bchSyndrome32(cand);
+      const err = tbl[syn];
+      if (err === -1) continue;
+      const cw = (cand ^ (err >>> 0)) >>> 0;
+      const val21 = (cw >>> 11) & 0x1fffff;
+      if (val21 >= 2085136) continue;
+
+      // Evaluate exact soft log-likelihood correlation sum_i (2*c_i - 1) * logits[i]
+      let sc = 0.0;
+      let dist = 0;
+      for (let i = 0; i < 32; i++) {
+        const b = (cw >>> (31 - i)) & 1;
+        sc += (b ? 1.0 : -1.0) * logits[i];
+        if (b !== ((hardWord >>> (31 - i)) & 1)) dist++;
+      }
+      if (dist <= 6 && sc > bestScore) {
+        bestScore = sc;
+        bestCw = cw;
+        foundValid = true;
+      }
+    }
+
+    if (!foundValid) return null;
+    let v = (bestCw >>> 11) & 0x1fffff;
+    const chars = new Array(4);
+    for (let i = 3; i >= 0; i--) {
+      chars[i] = BCH_ALPH[v % 38];
+      v = Math.floor(v / 38);
+    }
+    let errs = 0;
+    for (let i = 0; i < 32; i++) {
+      if (((bestCw >>> i) & 1) !== ((hardWord >>> i) & 1)) errs++;
+    }
+    return { cw32: bestCw >>> 0, text: chars.join("").trimEnd() || " ", correctedBits: errs };
+  }
+
   function logitsToPayloadInfo(logits) {
-    let bin = "";
+    let rawBin = "";
     let confSum = 0.0;
-    const bits = new Uint8Array(32);
+    const rawBits = new Uint8Array(32);
     for (let i = 0; i < 32; i++) {
       const b = logits[i] >= 0.0 ? 1 : 0;
-      bits[i] = b;
-      bin += b ? "1" : "0";
+      rawBits[i] = b;
+      rawBin += b ? "1" : "0";
       confSum += 1.0 / (1.0 + Math.exp(-Math.min(15.0, Math.abs(logits[i]))));
     }
-    const val = parseInt(bin, 2) >>> 0;
+
+    const bch = softDecodeBCH32(logits);
+    if (bch) {
+      let bin = "";
+      const bits = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        const b = (bch.cw32 >>> (31 - i)) & 1;
+        bits[i] = b;
+        bin += b ? "1" : "0";
+      }
+      const hex = "0x" + bch.cw32.toString(16).toUpperCase().padStart(8, "0");
+      return {
+        bits,
+        bin,
+        hex,
+        ascii: bch.text,
+        rawAscii: bch.text,
+        correctedBits: bch.correctedBits,
+        confidencePct: ((confSum / 32.0) * 100.0).toFixed(1),
+      };
+    }
+
+    const val = parseInt(rawBin, 2) >>> 0;
     const hex = "0x" + val.toString(16).toUpperCase().padStart(8, "0");
     let ascii = "";
     let allPrintable = true;
     for (let c = 0; c < 4; c++) {
-      const bv = parseInt(bin.slice(c * 8, (c + 1) * 8), 2);
+      const bv = parseInt(rawBin.slice(c * 8, (c + 1) * 8), 2);
       if (bv >= 32 && bv <= 126) ascii += String.fromCharCode(bv);
       else {
         allPrintable = false;
@@ -618,11 +798,12 @@
       }
     }
     return {
-      bits,
-      bin,
+      bits: rawBits,
+      bin: rawBin,
       hex,
       ascii: allPrintable ? ascii : hex,
       rawAscii: ascii,
+      correctedBits: 0,
       confidencePct: ((confSum / 32.0) * 100.0).toFixed(1),
     };
   }
@@ -757,10 +938,19 @@
     }
     const coarseLock = circularPilotPhaseAndSign(carriers.subarray(2 * NN, 3 * NN), Jcoarse, [0.0, 0.0]);
     const snrPeak = 0.5 * (px.peakSnr + py.peakSnr);
+
+    // Geometric well-conditioning of Jcoarse (penalize non-conjugate aspect mismatch & out-of-passband detJ)
+    const n1 = Math.hypot(Jcoarse[0][0], Jcoarse[0][1]);
+    const n2 = Math.hypot(Jcoarse[1][0], Jcoarse[1][1]);
+    const aspect = Math.max(n1, n2) / (Math.min(n1, n2) + 1e-4);
+    const detJ = Math.abs(Jcoarse[0][0] * Jcoarse[1][1] - Jcoarse[0][1] * Jcoarse[1][0]);
+    let geomBonus = (aspect <= 1.42 ? 0.0 : -1.25 * (aspect - 1.42)) +
+                    ((detJ >= 0.45 && detJ <= 2.10) ? 0.18 : -0.45);
     return {
-      zSync: coarseLock.zSync,
+      zSync: coarseLock.zSync + geomBonus,
+      rawZSync: coarseLock.zSync,
       snrPeak,
-      probeScore: coarseLock.zSync + 0.40 * Math.log1p(Math.max(0.0, snrPeak)),
+      probeScore: coarseLock.zSync + geomBonus,
     };
   }
 
@@ -768,6 +958,7 @@
     initSessions,
     probeScaleLock256,
     decodeCrop256,
+    findBestTextCenters,
     grabScaledCenterCrop256,
     logitsToPayloadInfo,
     computeLockVerdict,

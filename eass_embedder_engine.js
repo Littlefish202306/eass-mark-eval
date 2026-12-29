@@ -130,9 +130,10 @@
       }
     }
 
-    // 2. 7x7 Flat background dynamic range mask (early check skips halo conv on flat pixels!)
+    // 2. Dynamic (2*r+3)x(2*r+3) Flat background dynamic range mask (early check skips halo conv on flat pixels!)
     const tauFlat = meta.tau_flat;
-    const r = meta.halo_radius; // 2
+    const r = meta.halo_radius;
+    const hw = r + 1; // window = 2*r + 3 => half-window = r + 1
     let hkSum = 0.0;
     for (let i = 0; i < haloKernel.length; i++) hkSum += haloKernel[i];
     const invHkNorm = 1.0 / (hkSum * 0.35);
@@ -140,7 +141,7 @@
     const mUi = new Float32Array(HW);
     let activeCount = 0;
 
-    // Separable 7x7 max/min across channels for O(H*W) speed!
+    // Separable (2*hw+1)x(2*hw+1) max/min across channels for O(H*W) speed!
     const rowMax = new Float32Array(3 * HW);
     const rowMin = new Float32Array(3 * HW);
     for (let c = 0; c < 3; c++) {
@@ -148,8 +149,8 @@
       for (let y = 0; y < H; y++) {
         const row = base + y * W;
         for (let x = 0; x < W; x++) {
-          const x0 = x > 3 ? x - 3 : 0;
-          const x1 = x + 3 < W ? x + 3 : W - 1;
+          const x0 = x > hw ? x - hw : 0;
+          const x1 = x + hw < W ? x + hw : W - 1;
           let mx = -1e9, mn = 1e9;
           for (let xx = x0; xx <= x1; xx++) {
             const v = rgbPlanar[row + xx];
@@ -163,8 +164,8 @@
     }
 
     for (let y = 0; y < H; y++) {
-      const y0 = y > 3 ? y - 3 : 0;
-      const y1 = y + 3 < H ? y + 3 : H - 1;
+      const y0 = y > hw ? y - hw : 0;
+      const y1 = y + hw < H ? y + hw : H - 1;
       const yc = y * W;
       for (let x = 0; x < W; x++) {
         let maxRange = 0.0;
@@ -297,6 +298,31 @@
     return outPM;
   }
 
+  const BCH_ALPH = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-";
+  const BCH_GEN = 0x769; // POCSAG BCH(31, 21, d=5) + 1 overall parity => (32, 21, d=6)
+
+  function encodeBCH32Val(val21) {
+    let rem = (val21 & 0x1fffff) << 10;
+    for (let i = 30; i >= 10; i--) {
+      if ((rem >>> i) & 1) rem ^= (BCH_GEN << (i - 10));
+    }
+    const cw31 = (((val21 & 0x1fffff) << 10) | (rem & 0x3ff)) >>> 0;
+    let pop = 0;
+    for (let i = 0; i < 31; i++) pop ^= (cw31 >>> i) & 1;
+    return (((cw31 << 1) | pop) >>> 0);
+  }
+
+  function decodeVal21ToText4(val21) {
+    if (val21 < 0 || val21 >= 2085136) return null;
+    let v = val21;
+    const chars = new Array(4);
+    for (let i = 3; i >= 0; i--) {
+      chars[i] = BCH_ALPH[v % 38];
+      v = Math.floor(v / 38);
+    }
+    return chars.join("").trimEnd() || " ";
+  }
+
   function textOrHexToBits32(inputStr) {
     const s = (inputStr || "EASS").trim();
     if (/^0x[0-9a-fA-F]{8}$/.test(s)) {
@@ -310,13 +336,18 @@
       for (let i = 0; i < 32; i++) bits[i] = s.charCodeAt(i) === 49 ? 1 : 0;
       return bits;
     }
-    const padded = (s + "    ").slice(0, 4);
+    // Encode 1..4 char watermark via Base-38 + POCSAG BCH(32, 21, d=6) Error-Correcting Code!
+    const up = (s.toUpperCase().replace(/_/g, "-") + "    ").slice(0, 4);
+    let val21 = 0;
+    for (let i = 0; i < 4; i++) {
+      let idx = BCH_ALPH.indexOf(up[i]);
+      if (idx < 0) idx = 37; // '-'
+      val21 = val21 * 38 + idx;
+    }
+    const cw32 = encodeBCH32Val(val21);
     const bits = new Float32Array(32);
-    for (let c = 0; c < 4; c++) {
-      const code = padded.charCodeAt(c) & 0xff;
-      for (let b = 0; b < 8; b++) {
-        bits[c * 8 + b] = (code >> (7 - b)) & 1;
-      }
+    for (let i = 0; i < 32; i++) {
+      bits[i] = (cw32 >>> (31 - i)) & 1;
     }
     return bits;
   }
@@ -326,24 +357,79 @@
     for (let i = 0; i < 32; i++) bin += bits[i] ? "1" : "0";
     const val = parseInt(bin, 2) >>> 0;
     const hex = "0x" + val.toString(16).toUpperCase().padStart(8, "0");
+    // Check if valid BCH(32, 21) codeword
+    const cw31 = val >>> 1;
+    const val21 = cw31 >>> 10;
     let ascii = "";
-    for (let c = 0; c < 4; c++) {
-      const bv = parseInt(bin.slice(c * 8, (c + 1) * 8), 2);
-      ascii += (bv >= 32 && bv <= 126) ? String.fromCharCode(bv) : "·";
+    if (encodeBCH32Val(val21) === val && val21 < 2085136) {
+      ascii = decodeVal21ToText4(val21);
+    } else {
+      for (let c = 0; c < 4; c++) {
+        const bv = parseInt(bin.slice(c * 8, (c + 1) * 8), 2);
+        ascii += (bv >= 32 && bv <= 126) ? String.fromCharCode(bv) : "·";
+      }
     }
     return { ascii, hex, bin };
   }
 
+  function upsamplePeriodicTile(tilePlanar, C, T, L) {
+    if (L <= 1) return tilePlanar;
+    const Ts = T * L;
+    const TT = T * T;
+    const Tss = Ts * Ts;
+    const out = new Float32Array(C * Tss);
+    for (let y = 0; y < Ts; y++) {
+      const gy = (y + 0.5) / L - 0.5;
+      const y0f = Math.floor(gy);
+      const fy = gy - y0f;
+      const iy0 = ((y0f % T) + T) % T;
+      const iy1 = (iy0 + 1) % T;
+      for (let x = 0; x < Ts; x++) {
+        const gx = (x + 0.5) / L - 0.5;
+        const x0f = Math.floor(gx);
+        const fx = gx - x0f;
+        const ix0 = ((x0f % T) + T) % T;
+        const ix1 = (ix0 + 1) % T;
+        const w00 = (1.0 - fx) * (1.0 - fy);
+        const w01 = fx * (1.0 - fy);
+        const w10 = (1.0 - fx) * fy;
+        const w11 = fx * fy;
+        const dstIdx = y * Ts + x;
+        for (let c = 0; c < C; c++) {
+          const base = c * TT;
+          out[c * Tss + dstIdx] =
+            w00 * tilePlanar[base + iy0 * T + ix0] +
+            w01 * tilePlanar[base + iy0 * T + ix1] +
+            w10 * tilePlanar[base + iy1 * T + ix0] +
+            w11 * tilePlanar[base + iy1 * T + ix1];
+        }
+      }
+    }
+    return out;
+  }
+
   /**
    * Embeds 32-bit EASS-Mark watermark into RGBA Uint8ClampedArray `(H, W)`.
-   * Returns `{ wmRgba, diff15xRgba, psnr, flatWhiteMaxDiff, activePct, payloadInfo }`.
+   * Supports automatic resolution-adaptive micro-lattice scaling (`L = 1, 2, 3`) so high-DPI
+   * 1080p / 2K / 4K Retina screenshots maintain optimal physical tile size under phone shooting!
    */
-  function embedImageRGBA(rgbaIn, W, H, messageStr, epsScale) {
+  function embedImageRGBA(rgbaIn, W, H, messageStr, epsScale, latticeScaleMode) {
     const { meta, t } = getWeights();
     const T = meta.tile_size; // 64
     const TT = T * T;
     const HW = H * W;
     const scaleEps = typeof epsScale === "number" ? epsScale : 1.0;
+
+    let L = 1;
+    if (!latticeScaleMode || latticeScaleMode === "auto") {
+      // Images normalized to <=1152px HD use native L=1 (optimal stroke-to-tile ratio!); >1400px uses L=2
+      const maxDim = Math.max(W, H);
+      L = maxDim > 1400 ? 2 : 1;
+    } else {
+      L = Math.max(1, Math.min(4, parseInt(latticeScaleMode, 10) || 1));
+    }
+    const Ts = T * L;
+    const Tss = Ts * Ts;
 
     const bits = textOrHexToBits32(messageStr);
     const payloadInfo = bits32ToSummary(bits);
@@ -380,13 +466,14 @@
     groupNormTileInplace(h1, 32, T, 8, t["tile_refine.1.net.1.weight"].data, t["tile_refine.1.net.1.bias"].data);
     siluInplace(h1);
 
-    const tileFeat = conv3x3CircularTile(h1, 32, 8, T, t["tile_refine.2.weight"].data, t["tile_refine.2.bias"].data);
+    const tileFeat64 = conv3x3CircularTile(h1, 32, 8, T, t["tile_refine.2.weight"].data, t["tile_refine.2.bias"].data);
 
     // Precompute 64x64 analytical anchor_rgb tile (3, 64, 64)!
     const oppM = t["opp_m"].data;
     const oppU = t["opp_u"].data;
     const oppV = t["opp_v"].data;
-    const anchorTile = new Float32Array(3 * TT);
+    const useLumaSync = Boolean(meta.luminance_sync);
+    const anchorTile64 = new Float32Array(3 * TT);
     for (let c = 0; c < 3; c++) {
       const sChrom = 0.7071 * (oppU[c] + oppV[c]);
       for (let i = 0; i < TT; i++) {
@@ -394,14 +481,25 @@
         const cy = pilots[2 * TT + i];
         const s0 = pilots[4 * TT + i];
         const msg = mTile[i];
-        anchorTile[c * TT + i] = Math.tanh(
-          0.72 * msg * oppM[c] +
-          0.48 * cx * oppU[c] +
-          0.48 * cy * oppV[c] +
-          0.42 * s0 * sChrom
-        );
+        if (useLumaSync) {
+          anchorTile64[c * TT + i] = Math.tanh(
+            (0.68 * msg + 0.45 * cx + 0.45 * cy + 0.40 * s0) * oppM[c] +
+            0.16 * cx * oppU[c] +
+            0.16 * cy * oppV[c]
+          );
+        } else {
+          anchorTile64[c * TT + i] = Math.tanh(
+            0.72 * msg * oppM[c] +
+            0.48 * cx * oppU[c] +
+            0.48 * cy * oppV[c] +
+            0.42 * s0 * sChrom
+          );
+        }
       }
     }
+
+    const tileFeat = upsamplePeriodicTile(tileFeat64, 8, T, L);
+    const anchorTile = upsamplePeriodicTile(anchorTile64, 3, T, L);
 
     // 4. Compute Stroke-Halo Structural JND Hard Gate M_UI
     const { mUi, activeCount } = computeStrokeHaloJND(rgb, H, W, meta, t["jnd_gate.halo_kernel"].data);
@@ -415,20 +513,20 @@
     // 5. Build pixel-major 14-ch input [img*2-1 (3), tiled_feat (8), anchor_rgb (3)] on maskIn
     const hostInPM = new Float32Array(HW * 14);
     for (let y = 0; y < H; y++) {
-      const ty = y % T;
+      const ty = y % Ts;
       const yc = y * W;
       for (let x = 0; x < W; x++) {
         const p = yc + x;
         if (!maskIn[p]) continue;
-        const tIdx = ty * T + (x % T);
+        const tIdx = ty * Ts + (x % Ts);
         const off = p * 14;
         hostInPM[off]     = rgb[p] * 2.0 - 1.0;
         hostInPM[off + 1] = rgb[HW + p] * 2.0 - 1.0;
         hostInPM[off + 2] = rgb[2 * HW + p] * 2.0 - 1.0;
-        for (let f = 0; f < 8; f++) hostInPM[off + 3 + f] = tileFeat[f * TT + tIdx];
+        for (let f = 0; f < 8; f++) hostInPM[off + 3 + f] = tileFeat[f * Tss + tIdx];
         hostInPM[off + 11] = anchorTile[tIdx];
-        hostInPM[off + 12] = anchorTile[TT + tIdx];
-        hostInPM[off + 13] = anchorTile[2 * TT + tIdx];
+        hostInPM[off + 12] = anchorTile[Tss + tIdx];
+        hostInPM[off + 13] = anchorTile[2 * Tss + tIdx];
       }
     }
 
@@ -444,7 +542,7 @@
     let flatWhiteMaxDiff = 0.0;
 
     for (let y = 0; y < H; y++) {
-      const ty = y % T;
+      const ty = y % Ts;
       const yc = y * W;
       for (let x = 0; x < W; x++) {
         const p = yc + x;
@@ -453,7 +551,7 @@
         let rw = r0, gw = g0, bw = b0;
 
         if (m > 0.0) {
-          const tIdx = ty * T + (x % T);
+          const tIdx = ty * Ts + (x % Ts);
           const nOff = p * 3;
           const sgR = 0.78 + 0.45 * neuralOut[nOff];
           const sgG = 0.78 + 0.45 * neuralOut[nOff + 1];
@@ -461,8 +559,8 @@
           const hr = 0.36 * eps * m;
 
           rw = Math.min(1.0, Math.max(0.0, r0 + hr * (1.0 - 2.0 * r0) + anchorTile[tIdx] * sgR * eps * m));
-          gw = Math.min(1.0, Math.max(0.0, g0 + hr * (1.0 - 2.0 * g0) + anchorTile[TT + tIdx] * sgG * eps * m));
-          bw = Math.min(1.0, Math.max(0.0, b0 + hr * (1.0 - 2.0 * b0) + anchorTile[2 * TT + tIdx] * sgB * eps * m));
+          gw = Math.min(1.0, Math.max(0.0, g0 + hr * (1.0 - 2.0 * g0) + anchorTile[Tss + tIdx] * sgG * eps * m));
+          bw = Math.min(1.0, Math.max(0.0, b0 + hr * (1.0 - 2.0 * b0) + anchorTile[2 * Tss + tIdx] * sgB * eps * m));
         }
 
         const dr = rw - r0, dg = gw - g0, db = bw - b0;
@@ -495,6 +593,8 @@
       psnr: psnr.toFixed(2),
       flatWhiteMaxDiff: flatWhiteMaxDiff.toFixed(2),
       activePct: ((activeCount / Math.max(1, HW)) * 100.0).toFixed(1),
+      latticeScale: L,
+      tilePx: Ts,
       payloadInfo,
     };
   }

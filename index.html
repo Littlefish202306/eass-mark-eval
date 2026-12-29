@@ -381,9 +381,9 @@
           <input type="file" id="filePicker" accept="image/*" style="display:none;" />
         </div>
         <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_doc_white_00.png')">示例：纯白文档</button>
-          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_code_ui_01.png')">示例：代码界面</button>
-          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('eass_chart_diagram_02.png')">示例：图表页面</button>
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('clean_doc_white_00.png')">示例：纯白文档</button>
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('clean_code_ui_01.png')">示例：代码界面</button>
+          <button style="flex:1;padding:6px 8px;font-size:12px;" onclick="loadPresetSample('clean_chart_diagram_02.png')">示例：图表页面</button>
         </div>
 
         <div class="field">
@@ -396,15 +396,16 @@
         </div>
 
         <div class="field">
-          <label>嵌入强度档位</label>
-          <select id="strengthSelect">
-            <option value="1.0" selected>标准无痕档 (1.0×，PSNR > 40 dB，纯白背景 0 灰斑)</option>
-            <option value="1.3">录屏 / 高清直拍增强档 (1.3×，纯白背景严格 = 0)</option>
-            <option value="1.65">📱 手机斜拍 + 微信视频强抗压缩档 (1.65×，纯白背景严格 = 0)</option>
+          <label>嵌入强度与屏幕分辨率规整（内置 BCH(32,21) 软判决纠错码）</label>
+          <select id="strengthSelect" onchange="runCustomEmbed()">
+            <option value="1.0">高保真无痕档 (1.0×，PSNR &gt; 40 dB，纯白背景 0 灰斑)</option>
+            <option value="1.30" selected>推荐通用档：录屏 &amp; 手机拍屏抗微信压缩 (1.30×，白底严格 = 0)</option>
+            <option value="1.55">📱 极限手机斜拍 + 强压缩增强档 (1.55×，白底严格 = 0)</option>
           </select>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.4;">
-            提示：手机实拍经微信发送时，建议选 <strong>1.65× 强抗压缩档</strong> 并对准局部段落特写拍摄（&lt;25% 画面），避免整页远拍导致 64×64 微晶格被微信 720p 色度压缩滤除。
-          </div>
+          <select id="latticeScaleSelect" style="margin-top:6px;" onchange="runCustomEmbed()">
+            <option value="auto" selected>分辨率规整：自动对齐 1152p 高清逻辑像素 (推荐，防高分屏缩图失步)</option>
+            <option value="1">保持原图尺寸 1× 微晶格 (64×64 px)</option>
+          </select>
         </div>
 
         <div class="metrics-bar">
@@ -620,7 +621,9 @@ function rgbaToDataURL(rgba, w, h) {
 function loadImageElementToBuffer(imgEl, labelName, autoEmbed) {
   let w = imgEl.naturalWidth || imgEl.width;
   let h = imgEl.naturalHeight || imgEl.height;
-  const MAX_DIM = 2048;
+  // Normalize Retina 2K/4K screenshots to 1152px logical HD so browser display & 720p WeChat video never crush 64x64 tiles below Nyquist!
+  const latSel = document.getElementById("latticeScaleSelect");
+  const MAX_DIM = (!latSel || latSel.value === "auto") ? 1152 : 2048;
   if (w > MAX_DIM || h > MAX_DIM) {
     const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
     w = Math.round(w * ratio); h = Math.round(h * ratio);
@@ -664,6 +667,9 @@ function loadPresetSample(fname) {
   const im = new Image();
   im.crossOrigin = "anonymous";
   im.onload = () => loadImageElementToBuffer(im, fname, true);
+  im.onerror = () => {
+    if (fname.startsWith("clean_")) loadPresetSample("eass_" + fname.slice(6));
+  };
   im.src = fname;
 }
 
@@ -678,8 +684,8 @@ function runCustomEmbed() {
     try {
       const t0 = performance.now();
       const msgStr = document.getElementById("msgInput").value || "EASS";
-      const epsScale = parseFloat(document.getElementById("strengthSelect").value || "1.0");
-      const res = window.EASSEmbedderEngine.embedImageRGBA(cleanRgbaBuf, currentWidth, currentHeight, msgStr, epsScale);
+      const epsScale = parseFloat(document.getElementById("strengthSelect").value || "1.30");
+      const res = window.EASSEmbedderEngine.embedImageRGBA(cleanRgbaBuf, currentWidth, currentHeight, msgStr, epsScale, 1);
       const dt = ((performance.now() - t0) / 1000).toFixed(2);
 
       wmDataUrl = rgbaToDataURL(res.wmRgba, currentWidth, currentHeight);
@@ -692,7 +698,7 @@ function runCustomEmbed() {
       document.getElementById("btnDownloadWm").disabled = false;
       document.getElementById("btnFsCustom").disabled = false;
       setPreviewLayer("wm");
-      statusEl.innerHTML = `<strong style="color:var(--success);">✓ 水印嵌入完成 (${dt}s)！</strong> 已嵌入 <strong>"${res.payloadInfo.ascii}" (${res.payloadInfo.hex})</strong>，白底最大残差 <strong>${res.flatWhiteMaxDiff}/255</strong>。可全屏录制视频后切到「2. 上传录制视频解码」！`;
+      statusEl.innerHTML = `<strong style="color:var(--success);">✓ 水印嵌入完成 (${dt}s)！</strong> 已嵌入 <strong>"${res.payloadInfo.ascii}" (${res.payloadInfo.hex})</strong>，晶格周期 <strong>${res.tilePx}×${res.tilePx}px (${res.latticeScale}×)</strong>，白底最大残差 <strong>${res.flatWhiteMaxDiff}/255</strong>。`;
     } catch (err) {
       statusEl.textContent = "嵌入出错：" + err.message;
     } finally {
@@ -868,27 +874,45 @@ async function startVideoBlindDecodeAndRender() {
     const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "7", 10);
     const offCropCanvas = document.createElement("canvas");
 
-    // Step 1: Fast Multi-Scale + White-Balance Auto-Zoom Calibration on center anchor frame
-    const candidateConfigs = [
+    // Step 1: Automatic Text-Dense Region Detection + Wide-to-Macro Multi-Scale Calibration
+    await seekVideoTo(srcVideo, dur * 0.35);
+    const topCenters = window.EASSDecoderEngine.findBestTextCenters(srcVideo, vw, vh);
+    const primaryCenter = [topCenters[0].fx, topCenters[0].fy];
+    const secondaryCenter = topCenters[1] ? [topCenters[1].fx, topCenters[1].fy] : primaryCenter;
+
+    const scalePyramid = [
+      { sc: "native_0.65x", wb: false, label: "Retina 0.65x" },
       { sc: "native_center", wb: false, label: "1:1 Screen" },
       { sc: 256, wb: false, label: "256p Auto" },
-      { sc: 384, wb: false, label: "384p Auto" },
-      { sc: 540, wb: false, label: "540p Auto" },
-      { sc: 768, wb: true,  label: "768p WB" },
-      { sc: 384, wb: true,  label: "384p WB" },
+      { sc: 368, wb: true,  label: "368p WB" },
+      { sc: 520, wb: true,  label: "520p WB" },
+      { sc: 740, wb: true,  label: "740p WB" },
+      { sc: 980, wb: true,  label: "980p Wide-WB" },
+      { sc: 1240, wb: false, label: "1240p BrowserFit" },
     ];
-    let bestCfg = candidateConfigs[1];
+    const candidateConfigs = [];
+    for (let idx = 0; idx < scalePyramid.length; idx++) {
+      candidateConfigs.push({ ...scalePyramid[idx], idx, center: primaryCenter, cTag: topCenters[0].tag });
+    }
+    // Also probe 2nd & 3rd stroke-rich regions (e.g., right-pane non-fullscreen browser recording!) at core scales
+    for (let ci = 1; ci < topCenters.length; ci++) {
+      const cFrac = [topCenters[ci].fx, topCenters[ci].fy];
+      for (const idx of [1, 3, 4]) {
+        candidateConfigs.push({ ...scalePyramid[idx], idx, center: cFrac, cTag: topCenters[ci].tag });
+      }
+    }
+
+    let bestCfg = candidateConfigs[2];
     let bestCalibScore = -1e9;
 
-    pTxt.textContent = "阶段 1/3：正在多尺度频域盲搜索最佳屏幕-相机缩放比例与白平衡...";
-    await seekVideoTo(srcVideo, dur * 0.35);
+    pTxt.textContent = "阶段 1/3：正在自动定位画面文字密集区并盲搜索最佳缩放尺度...";
     const cumLogits = new Float64Array(32);
     let bestZGlobal = 0.0;
 
     for (let si = 0; si < candidateConfigs.length; si++) {
       const cfg = candidateConfigs[si];
       pBar.style.width = `${6 + Math.round(((si + 1) / candidateConfigs.length) * 18)}%`;
-      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, cfg.sc, offCropCanvas, cfg.wb);
+      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, cfg.sc, offCropCanvas, cfg.wb, cfg.center);
       const pr = await window.EASSDecoderEngine.probeScaleLock256(rgb256, window.ort, "");
       if (pr.zSync > bestCalibScore) {
         bestCalibScore = pr.zSync;
@@ -897,17 +921,41 @@ async function startVideoBlindDecodeAndRender() {
       await new Promise(r => setTimeout(r, 0));
     }
 
-    // Step 2: Temporal Keyframe Blind Decoding across the full video duration at locked scale
+    // Step 2: Dynamic Zoom-Tracking Keyframe Blind Decoding across the full video duration!
     const frameTimeline = [];
     const zHist = [];
     const bitsHist = [];
+    let curScaleIdx = bestCfg.idx;
+    let activeCenter = bestCfg.center;
+
     for (let i = 0; i < nProbes; i++) {
       const tSec = ((i + 0.5) / nProbes) * dur;
       await seekVideoTo(srcVideo, tSec);
-      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, bestCfg.sc, offCropCanvas, bestCfg.wb);
-      const dec = await window.EASSDecoderEngine.decodeCrop256(rgb256, window.ort, "");
 
-      const w = Math.max(0.08, Math.pow(Math.max(0.0, dec.zSync - 1.4), 1.6));
+      // Keep calibrated pane center (e.g. RightStage on browser recordings) while dynamically tracking zoom scales!
+
+      const neighborIdxs = [curScaleIdx];
+      if (curScaleIdx > 0) neighborIdxs.push(curScaleIdx - 1);
+      if (curScaleIdx + 1 < scalePyramid.length) neighborIdxs.push(curScaleIdx + 1);
+
+      let winSp = scalePyramid[curScaleIdx];
+      let winRgb = null;
+      let winProbeZ = -1e9;
+      for (const nIdx of neighborIdxs) {
+        const sp = scalePyramid[nIdx];
+        const candRgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, sp.wb, activeCenter);
+        const pr = await window.EASSDecoderEngine.probeScaleLock256(candRgb, window.ort, "");
+        if (pr.zSync > winProbeZ) {
+          winProbeZ = pr.zSync;
+          winSp = sp;
+          winRgb = candRgb;
+          curScaleIdx = nIdx;
+        }
+      }
+      bestCfg = { ...winSp, idx: curScaleIdx, center: activeCenter };
+      const dec = await window.EASSDecoderEngine.decodeCrop256(winRgb, window.ort, "");
+
+      const w = Math.max(0.01, Math.pow(Math.max(0.0, dec.zSync - 2.10), 2.6));
       for (let b = 0; b < 32; b++) cumLogits[b] += w * dec.logits[b];
       if (dec.zSync > bestZGlobal) bestZGlobal = dec.zSync;
 
@@ -1176,7 +1224,7 @@ window.addEventListener("DOMContentLoaded", () => {
   initBitStripEmpty();
   updatePayloadPreview();
   renderBench();
-  loadPresetSample("eass_doc_white_00.png");
+  loadPresetSample("clean_doc_white_00.png");
 });
 </script>
 </body>
