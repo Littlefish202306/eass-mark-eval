@@ -504,7 +504,7 @@
    * scaled so the frame's short side equals `shortSide` (covering both close-up phone recordings
    * AND full-screen desktop screen recordings!).
    */
-  function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas) {
+  function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas, applyWhiteBalance) {
     const c = offCanvas || document.createElement("canvas");
     c.width = 256;
     c.height = 256;
@@ -535,7 +535,64 @@
       rgb[NN + p] = rgba[p * 4 + 1] / 255.0;
       rgb[2 * NN + p] = rgba[p * 4 + 2] / 255.0;
     }
+
+    if (applyWhiteBalance) {
+      // Fast 16x16 block 95th-percentile local screen paper white-balance (restores 0.60 camera gray -> 1.0 white)
+      for (let ch = 0; ch < 3; ch++) {
+        const base = ch * NN;
+        let maxEnv = 0.28;
+        // Sample 92nd-percentile bright paper level across crop
+        const hist = new Uint32Array(64);
+        for (let i = 0; i < NN; i++) {
+          const b = Math.min(63, Math.max(0, Math.floor(rgb[base + i] * 63.99)));
+          hist[b]++;
+        }
+        let acc = 0;
+        const target = Math.floor(NN * 0.90);
+        for (let b = 0; b < 64; b++) {
+          acc += hist[b];
+          if (acc >= target) {
+            maxEnv = Math.max(0.28, (b + 0.5) / 64.0);
+            break;
+          }
+        }
+        if (maxEnv < 0.94) {
+          const inv = 1.0 / maxEnv;
+          for (let i = 0; i < NN; i++) {
+            rgb[base + i] = Math.min(1.0, rgb[base + i] * inv);
+          }
+        }
+      }
+    }
     return rgb;
+  }
+
+  function computeLockVerdict(zHistory, frameBitsHistory, cumLogits) {
+    if (!frameBitsHistory || frameBitsHistory.length === 0) {
+      return { isLocked: false, consistencyPct: 50.0, topQZ: 0.0 };
+    }
+    const predCum = new Uint8Array(32);
+    for (let b = 0; b < 32; b++) predCum[b] = cumLogits[b] >= 0.0 ? 1 : 0;
+
+    let agreeSum = 0.0;
+    for (let fi = 0; fi < frameBitsHistory.length; fi++) {
+      const fb = frameBitsHistory[fi];
+      let match = 0;
+      for (let b = 0; b < 32; b++) if (fb[b] === predCum[b]) match++;
+      agreeSum += (match / 32.0) * 100.0;
+    }
+    const consistencyPct = agreeSum / frameBitsHistory.length;
+    const zSorted = zHistory.slice().sort((a, b) => a - b);
+    const qIdx = Math.min(zSorted.length - 1, Math.floor(zSorted.length * 0.75));
+    const topQZ = zSorted[qIdx] || 0.0;
+
+    let isLocked = false;
+    if (frameBitsHistory.length < 3) {
+      isLocked = topQZ >= 2.82;
+    } else {
+      isLocked = (consistencyPct >= 62.5 && topQZ >= 2.82) || (consistencyPct >= 65.0 && topQZ >= 2.55);
+    }
+    return { isLocked, consistencyPct, topQZ };
   }
 
   function logitsToPayloadInfo(logits) {
@@ -576,52 +633,59 @@
   function drawTopLeftHudCanvas(ctx, W, H, state) {
     const sc = Math.max(0.75, Math.min(1.5, Math.min(W, H) / 720.0));
     const pad = Math.round(14 * sc);
-    const boxW = Math.min(W - 2 * pad, Math.round(520 * sc));
-    const boxH = Math.min(H - 2 * pad, Math.round(212 * sc));
+    const boxW = Math.min(W - 2 * pad, Math.round(545 * sc));
+    const boxH = Math.min(H - 2 * pad, Math.round(216 * sc));
     const hdrH = Math.round(28 * sc);
+    const isLocked = state.isLocked !== undefined ? state.isLocked : (state.zSync >= 2.55);
 
     ctx.save();
-    // Semi-transparent dark slate background card
-    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
     ctx.fillRect(pad, pad, boxW, boxH);
-    ctx.strokeStyle = "#eab308";
+    ctx.strokeStyle = isLocked ? "#22c55e" : "#f59e0b";
     ctx.lineWidth = Math.max(1.5, 2 * sc);
     ctx.strokeRect(pad, pad, boxW, boxH);
 
-    // Top accent bar
-    ctx.fillStyle = "rgba(11, 83, 148, 0.95)";
+    ctx.fillStyle = isLocked ? "rgba(11, 83, 148, 0.95)" : "rgba(146, 64, 14, 0.95)";
     ctx.fillRect(pad, pad, boxW, hdrH);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold ${Math.round(13 * sc)}px -apple-system, "PingFang SC", sans-serif`;
-    const lockTxt = state.zSync >= 2.1 ? "BLIND SYNC LOCKED" : "LATTICE TRACKING";
+    const lockTxt = isLocked ? "BLIND SYNC LOCKED" : "NO EASS-MARK LOCK";
     ctx.fillText(
       `EASS-Mark Blind Decoder | ${lockTxt} (${state.timeStr || ""})`,
       pad + Math.round(10 * sc),
       pad + Math.round(19 * sc)
     );
 
-    // Prominent decoded embedded info!
     const y1 = pad + hdrH + Math.round(30 * sc);
-    ctx.fillStyle = "#4ade80";
-    ctx.font = `bold ${Math.round(21 * sc)}px ui-monospace, Menlo, "PingFang SC", monospace`;
-    ctx.fillText(
-      `Embedded Info: ${state.info.ascii}  (${state.info.hex})`,
-      pad + Math.round(12 * sc),
-      y1
-    );
+    if (isLocked) {
+      ctx.fillStyle = "#4ade80";
+      ctx.font = `bold ${Math.round(20 * sc)}px ui-monospace, Menlo, "PingFang SC", monospace`;
+      ctx.fillText(
+        `Embedded Info: ${state.info.ascii}  (${state.info.hex})`,
+        pad + Math.round(12 * sc),
+        y1
+      );
+    } else {
+      ctx.fillStyle = "#fbbf24";
+      ctx.font = `bold ${Math.round(17.5 * sc)}px ui-monospace, Menlo, "PingFang SC", monospace`;
+      ctx.fillText(
+        `No EASS-Mark Detected (Noise: ${state.info.hex})`,
+        pad + Math.round(12 * sc),
+        y1
+      );
+    }
 
-    // Confidence & Sync metrics
     const y2 = y1 + Math.round(23 * sc);
     ctx.fillStyle = "#e2e8f0";
-    ctx.font = `600 ${Math.round(12.5 * sc)}px -apple-system, "PingFang SC", sans-serif`;
+    ctx.font = `600 ${Math.round(12.2 * sc)}px -apple-system, "PingFang SC", sans-serif`;
+    const stabStr = state.consistencyPct !== undefined ? `Stability: ${state.consistencyPct.toFixed(1)}%` : `Conf: ${state.info.confidencePct}%`;
     ctx.fillText(
-      `Confidence: ${state.info.confidencePct}% | Sync Peak Z=${state.zSync.toFixed(2)}σ | Scale: ${state.scaleName}`,
+      `${stabStr} | Sync Peak Z=${state.zSync.toFixed(2)}σ | Scale: ${state.scaleName}`,
       pad + Math.round(12 * sc),
       y2
     );
 
-    // 32-bit binary sequence
     const y3 = y2 + Math.round(20 * sc);
     ctx.fillStyle = "#93c5fd";
     ctx.font = `${Math.round(11.5 * sc)}px ui-monospace, Menlo, monospace`;
@@ -631,20 +695,23 @@
       y3
     );
 
-    // 32-cell colored bit strip
     const bx0 = pad + Math.round(12 * sc);
     const by0 = y3 + Math.round(10 * sc);
     const bh = Math.round(17 * sc);
     const cellW = Math.max(4, Math.floor((290 * sc) / 32));
     for (let i = 0; i < 32; i++) {
-      ctx.fillStyle = state.info.bits[i] === 1 ? "#22c55e" : "#38bdf8";
+      if (!isLocked) {
+        ctx.fillStyle = state.info.bits[i] === 1 ? "#64748b" : "#475569";
+      } else {
+        ctx.fillStyle = state.info.bits[i] === 1 ? "#22c55e" : "#38bdf8";
+      }
       ctx.fillRect(bx0 + i * cellW, by0, cellW - 1, bh);
     }
 
     ctx.fillStyle = "#cbd5e1";
     ctx.font = `${Math.round(11 * sc)}px -apple-system, "PingFang SC", sans-serif`;
     ctx.fillText(
-      "Borderless <15% Micro-Lattice Blind Self-Synchronization",
+      isLocked ? "Borderless <15% Micro-Lattice Blind Self-Synchronization" : "Unwatermarked / Non-EASS or Below YUV420 Floor",
       bx0,
       by0 + bh + Math.round(18 * sc)
     );
@@ -703,6 +770,7 @@
     decodeCrop256,
     grabScaledCenterCrop256,
     logitsToPayloadInfo,
+    computeLockVerdict,
     drawTopLeftHudCanvas,
   };
 })(typeof window !== "undefined" ? window : globalThis);

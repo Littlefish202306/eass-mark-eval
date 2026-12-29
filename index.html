@@ -399,8 +399,12 @@
           <label>嵌入强度档位</label>
           <select id="strengthSelect">
             <option value="1.0" selected>标准无痕档 (1.0×，PSNR > 40 dB，纯白背景 0 灰斑)</option>
-            <option value="1.25">手机录像抗压缩增强档 (1.25×，纯白背景依然严格 = 0)</option>
+            <option value="1.3">录屏 / 高清直拍增强档 (1.3×，纯白背景严格 = 0)</option>
+            <option value="1.65">📱 手机斜拍 + 微信视频强抗压缩档 (1.65×，纯白背景严格 = 0)</option>
           </select>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.4;">
+            提示：手机实拍经微信发送时，建议选 <strong>1.65× 强抗压缩档</strong> 并对准局部段落特写拍摄（&lt;25% 画面），避免整页远拍导致 64×64 微晶格被微信 720p 色度压缩滤除。
+          </div>
         </div>
 
         <div class="metrics-bar">
@@ -802,18 +806,29 @@ function loadDemoHandheldVideo() {
     .catch(err => alert("示例视频加载失败：" + err.message));
 }
 
-function updateDecodedBannerUI(cumLogits, bestZ, bestScaleStr, specRgba80, rectRgba256) {
+function updateDecodedBannerUI(cumLogits, bestZ, bestScaleStr, specRgba80, rectRgba256, verdict) {
   const info = window.EASSDecoderEngine.logitsToPayloadInfo(cumLogits);
-  document.getElementById("resMainAscii").textContent = `"${info.ascii}"  (${info.hex})`;
-  document.getElementById("resLockBadge").textContent = bestZ >= 2.1 ? "✓ 盲同步已锁定" : "同步搜索中";
-  document.getElementById("resLockBadge").style.color = bestZ >= 2.1 ? "#4ade80" : "#eab308";
+  const locked = verdict ? verdict.isLocked : (bestZ >= 2.82);
+  const stabPct = verdict ? verdict.consistencyPct.toFixed(1) : info.confidencePct;
+
+  if (locked) {
+    document.getElementById("resMainAscii").textContent = `"${info.ascii}"  (${info.hex})`;
+    document.getElementById("resMainAscii").style.color = "#4ade80";
+    document.getElementById("resLockBadge").textContent = "✓ 盲同步已锁定";
+    document.getElementById("resLockBadge").style.color = "#4ade80";
+  } else {
+    document.getElementById("resMainAscii").textContent = `未检测到 EASS 水印 (噪声: ${info.hex})`;
+    document.getElementById("resMainAscii").style.color = "#fbbf24";
+    document.getElementById("resLockBadge").textContent = "⚠ 未锁定有效晶格";
+    document.getElementById("resLockBadge").style.color = "#fbbf24";
+  }
   document.getElementById("resSubMetrics").innerHTML =
-    `HEX: <strong>${info.hex}</strong> &nbsp;|&nbsp; 比特置信度: <strong>${info.confidencePct}%</strong> &nbsp;|&nbsp; 锁相峰 Z: <strong>${bestZ.toFixed(2)}σ</strong> (${bestScaleStr})`;
+    `帧间一致性: <strong>${stabPct}%</strong> &nbsp;|&nbsp; 比特置信度: <strong>${info.confidencePct}%</strong> &nbsp;|&nbsp; 锁相峰 Z: <strong>${bestZ.toFixed(2)}σ</strong> (${bestScaleStr})`;
 
   const cells = document.getElementById("resBitStrip").children;
   for (let i = 0; i < 32; i++) {
     cells[i].textContent = info.bits[i];
-    cells[i].style.background = info.bits[i] === 1 ? "#16a34a" : "#0284c7";
+    cells[i].style.background = !locked ? "#475569" : (info.bits[i] === 1 ? "#16a34a" : "#0284c7");
   }
 
   if (specRgba80) {
@@ -850,47 +865,57 @@ async function startVideoBlindDecodeAndRender() {
     const vw = srcVideo.videoWidth;
     const vh = srcVideo.videoHeight;
     const dur = Math.max(0.2, srcVideo.duration || 2.0);
-    const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "14", 10);
+    const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "7", 10);
     const offCropCanvas = document.createElement("canvas");
 
-    // Step 1: Fast Multi-Scale Auto-Zoom Calibration on center anchor frame (35% of video)
-    // Covers 1:1 native screen recordings ("native_center") AND close-up / wide phone shots in ~1.4s!
-    const candidateScales = ["native_center", 256, 384, 540];
-    let bestScale = 256;
+    // Step 1: Fast Multi-Scale + White-Balance Auto-Zoom Calibration on center anchor frame
+    const candidateConfigs = [
+      { sc: "native_center", wb: false, label: "1:1 Screen" },
+      { sc: 256, wb: false, label: "256p Auto" },
+      { sc: 384, wb: false, label: "384p Auto" },
+      { sc: 540, wb: false, label: "540p Auto" },
+      { sc: 768, wb: true,  label: "768p WB" },
+      { sc: 384, wb: true,  label: "384p WB" },
+    ];
+    let bestCfg = candidateConfigs[1];
     let bestCalibScore = -1e9;
 
-    pTxt.textContent = "阶段 1/3：正在多尺度频域盲搜索最佳屏幕-相机缩放比例...";
+    pTxt.textContent = "阶段 1/3：正在多尺度频域盲搜索最佳屏幕-相机缩放比例与白平衡...";
     await seekVideoTo(srcVideo, dur * 0.35);
     const cumLogits = new Float64Array(32);
     let bestZGlobal = 0.0;
 
-    for (let si = 0; si < candidateScales.length; si++) {
-      const sc = candidateScales[si];
-      pBar.style.width = `${6 + Math.round(((si + 1) / candidateScales.length) * 18)}%`;
-      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sc, offCropCanvas);
+    for (let si = 0; si < candidateConfigs.length; si++) {
+      const cfg = candidateConfigs[si];
+      pBar.style.width = `${6 + Math.round(((si + 1) / candidateConfigs.length) * 18)}%`;
+      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, cfg.sc, offCropCanvas, cfg.wb);
       const pr = await window.EASSDecoderEngine.probeScaleLock256(rgb256, window.ort, "");
-      if (pr.probeScore > bestCalibScore) {
-        bestCalibScore = pr.probeScore;
-        bestScale = sc;
+      if (pr.zSync > bestCalibScore) {
+        bestCalibScore = pr.zSync;
+        bestCfg = cfg;
       }
       await new Promise(r => setTimeout(r, 0));
     }
 
-    // Step 2: Temporal Keyframe Blind Decoding across the full video duration at locked scale (+ neighbor scale)
+    // Step 2: Temporal Keyframe Blind Decoding across the full video duration at locked scale
     const frameTimeline = [];
+    const zHist = [];
+    const bitsHist = [];
     for (let i = 0; i < nProbes; i++) {
       const tSec = ((i + 0.5) / nProbes) * dur;
       await seekVideoTo(srcVideo, tSec);
-      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, bestScale, offCropCanvas);
+      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, bestCfg.sc, offCropCanvas, bestCfg.wb);
       const dec = await window.EASSDecoderEngine.decodeCrop256(rgb256, window.ort, "");
 
-      const w = Math.max(0.08, Math.pow(Math.max(0.0, dec.zSync - 1.4), 1.5));
+      const w = Math.max(0.08, Math.pow(Math.max(0.0, dec.zSync - 1.4), 1.6));
       for (let b = 0; b < 32; b++) cumLogits[b] += w * dec.logits[b];
       if (dec.zSync > bestZGlobal) bestZGlobal = dec.zSync;
 
-      const curInfo = updateDecodedBannerUI(cumLogits, Math.max(bestZGlobal, dec.zSync), String(bestScale), dec.specRgba80, dec.rectRgba256);
+      zHist.push(dec.zSync);
+      bitsHist.push(window.EASSDecoderEngine.logitsToPayloadInfo(dec.logits).bits);
+      const curVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits);
+      const curInfo = updateDecodedBannerUI(cumLogits, Math.max(bestZGlobal, dec.zSync), bestCfg.label, dec.specRgba80, dec.rectRgba256, curVerdict);
 
-      // Snapshot diagnostic canvases for timeline interpolation
       const scSnap = document.createElement("canvas");
       scSnap.width = 80; scSnap.height = 80;
       scSnap.getContext("2d").putImageData(new ImageData(dec.specRgba80, 80, 80), 0, 0);
@@ -909,8 +934,10 @@ async function startVideoBlindDecodeAndRender() {
       renderCtx.drawImage(srcVideo, 0, 0, renderCanvas.width, renderCanvas.height);
       window.EASSDecoderEngine.drawTopLeftHudCanvas(renderCtx, renderCanvas.width, renderCanvas.height, {
         info: curInfo,
+        isLocked: curVerdict.isLocked,
+        consistencyPct: curVerdict.consistencyPct,
         zSync: dec.zSync,
-        scaleName: bestScale === "native_center" ? "1:1 Screen" : `${bestScale}p Auto`,
+        scaleName: bestCfg.label,
         timeStr: `${tSec.toFixed(1)}s / ${dur.toFixed(1)}s`,
         specCanvas: scSnap,
         rectCanvas: rcSnap,
@@ -918,14 +945,20 @@ async function startVideoBlindDecodeAndRender() {
 
       const pct = 28 + Math.round(((i + 1) / nProbes) * 37);
       pBar.style.width = `${pct}%`;
-      pTxt.innerHTML = `阶段 2/3：正在盲解码第 <strong>${i + 1}/${nProbes}</strong> 个采样帧 — 当前融合结果：<strong>"${curInfo.ascii}" (${curInfo.hex})</strong>`;
+      const statusFrag = curVerdict.isLocked
+        ? `当前锁定结果：<strong>"${curInfo.ascii}" (${curInfo.hex})</strong>`
+        : `正在检验晶格一致性 (${curVerdict.consistencyPct.toFixed(1)}%)`;
+      pTxt.innerHTML = `阶段 2/3：正在盲解码第 <strong>${i + 1}/${nProbes}</strong> 个采样帧 — ${statusFrag}`;
       await new Promise(r => setTimeout(r, 0));
     }
 
-    const finalInfo = window.EASSDecoderEngine.logitsToPayloadInfo(cumLogits);
+    const finalVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits);
+    const finalInfo = updateDecodedBannerUI(cumLogits, bestZGlobal, bestCfg.label, null, null, finalVerdict);
 
     // Step 3: Record Full Annotated Result Video with Top-Left Embedded Info Overlay!
-    pTxt.innerHTML = `阶段 3/3：正在合成左上角带解码信息 <strong>"${finalInfo.ascii}"</strong> 的完整提取结果视频...`;
+    pTxt.innerHTML = finalVerdict.isLocked
+      ? `阶段 3/3：正在合成左上角带解码信息 <strong>"${finalInfo.ascii}"</strong> 的完整提取结果视频...`
+      : `阶段 3/3：未检测到有效 EASS-Mark 水印 (帧间一致性 ${finalVerdict.consistencyPct.toFixed(1)}%)，正在生成带诊断结果的视频...`;
     const mimeCandidates = [
       { mime: "video/mp4;codecs=avc1.42E01E", ext: "mp4" },
       { mime: "video/mp4", ext: "mp4" },
@@ -975,8 +1008,10 @@ async function startVideoBlindDecodeAndRender() {
         renderCtx.drawImage(srcVideo, 0, 0, renderCanvas.width, renderCanvas.height);
         window.EASSDecoderEngine.drawTopLeftHudCanvas(renderCtx, renderCanvas.width, renderCanvas.height, {
           info: finalInfo,
+          isLocked: finalVerdict.isLocked,
+          consistencyPct: finalVerdict.consistencyPct,
           zSync: nearest ? nearest.zSync : bestZGlobal,
-          scaleName: bestScale === "native_center" ? "1:1 Screen" : `${bestScale}p Auto`,
+          scaleName: bestCfg.label,
           timeStr: `${ct.toFixed(1)}s / ${dur.toFixed(1)}s`,
           specCanvas: nearest ? nearest.specCanvas : diagSpecCanvas,
           rectCanvas: nearest ? nearest.rectCanvas : diagRectCanvas,
@@ -1005,7 +1040,9 @@ async function startVideoBlindDecodeAndRender() {
     pBar.style.width = "100%";
     btnExp.disabled = false;
     btnExp.textContent = `⬇ 导出提取结果视频 (.${exportedExt})`;
-    pTxt.innerHTML = `<strong style="color:var(--success);">✓ 提取与视频合成全部完成！</strong> 成功提取嵌入水印：<strong>"${finalInfo.ascii}" (${finalInfo.hex})</strong>，点击上方绿色按钮即可下载左上角带提取结果的视频文件！`;
+    pTxt.innerHTML = finalVerdict.isLocked
+      ? `<strong style="color:var(--success);">✓ 提取与视频合成全部完成！</strong> 成功提取嵌入水印：<strong>"${finalInfo.ascii}" (${finalInfo.hex})</strong>，点击上方绿色按钮即可下载左上角带提取结果的视频文件！`
+      : `<strong style="color:#d97706;">⚠ 诊断与视频合成完成：未检测到有效 EASS-Mark 水印</strong>（多帧一致性 ${finalVerdict.consistencyPct.toFixed(1)}%，接近随机噪声 50%；可能该视频未经本平台加水印，或远距离整页拍摄后被微信 720p 色度压缩滤除）。可点击上方按钮导出带左上角诊断面板的视频。`;
   } catch (err) {
     console.error(err);
     pTxt.innerHTML = `<span style="color:#dc2626;">解码出错：${err.message}</span>`;
