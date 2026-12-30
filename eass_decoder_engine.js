@@ -488,6 +488,7 @@
 
     return {
       logits,
+      absMargin,
       zSync: fineLock.zSync,
       snrPeak,
       lockScore,
@@ -518,31 +519,47 @@
       gray[i] = (0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]) / 255.0;
     }
 
-    const candidates = [
-      { fx: 0.50, fy: 0.50, tag: "Center" },
-      { fx: 0.65, fy: 0.53, tag: "RightStage" },
-      { fx: 0.50, fy: 0.36, tag: "Upper" },
-      { fx: 0.50, fy: 0.64, tag: "Lower" },
-      { fx: 0.36, fy: 0.50, tag: "Left" },
-    ];
-    for (const cand of candidates) {
+    // Dense 5x4 20-region interior grid: avoids fx=0.50 two-column white gutters while covering fy=0.38 upper-middle code panes!
+    const fxVals = [0.26, 0.40, 0.54, 0.66, 0.78];
+    const fyVals = [0.25, 0.38, 0.54, 0.72];
+    const rNames = ["T", "UM", "LM", "B"];
+    const cNames = ["L", "CL", "CR", "MR", "R"];
+    const gridPts = [];
+    for (let ri = 0; ri < fyVals.length; ri++) {
+      for (let ci = 0; ci < fxVals.length; ci++) {
+        gridPts.push({ fx: fxVals[ci], fy: fyVals[ri], tag: `${rNames[ri]}${cNames[ci]}` });
+      }
+    }
+    for (const cand of gridPts) {
       const cx = Math.round(cand.fx * tw);
       const cy = Math.round(cand.fy * th);
-      const rx = 22, ry = 18;
+      const rx = 21, ry = 17;
       let activeCnt = 0, cnt = 0;
       for (let y = Math.max(1, cy - ry); y < Math.min(th - 1, cy + ry); y++) {
         for (let x = Math.max(1, cx - rx); x < Math.min(tw - 1, cx + rx); x++) {
           const gx = Math.abs(gray[y * tw + x + 1] - gray[y * tw + x - 1]);
           const gy = Math.abs(gray[(y + 1) * tw + x] - gray[(y - 1) * tw + x]);
-          if (gx + gy > 0.045) activeCnt++;
+          if (gx + gy > 0.042) activeCnt++;
           cnt++;
         }
       }
-      // Stroke occupancy fraction ignores single outer window borders and locks onto dense text/code interiors!
-      cand.score = (activeCnt / Math.max(1, cnt)) * (cand.tag === "Center" ? 1.04 : 1.0);
+      cand.score = activeCnt / Math.max(1, cnt);
     }
-    candidates.sort((a, b) => b.score - a.score);
-    return candidates.slice(0, 3);
+    gridPts.sort((a, b) => b.score - a.score);
+
+    // Greedily pick top-4 spatially separated stroke-dense regions (L1 distance >= 0.19)
+    const chosen = [];
+    for (const cand of gridPts) {
+      if (chosen.every(c => Math.abs(cand.fx - c.fx) + Math.abs(cand.fy - c.fy) >= 0.19)) {
+        chosen.push(cand);
+        if (chosen.length >= 4) break;
+      }
+    }
+    for (const cand of gridPts) {
+      if (chosen.length >= 4) break;
+      if (!chosen.includes(cand)) chosen.push(cand);
+    }
+    return chosen;
   }
 
   function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas, applyWhiteBalance, centerFrac) {
@@ -581,52 +598,46 @@
       rgb[2 * NN + p] = rgba[p * 4 + 2] / 255.0;
     }
 
-    if (applyWhiteBalance) {
-      // Full black-floor + white-paper dynamic-range restoration ([0.06..0.60] -> [0.00..1.00])
-      // with dark-mode IDE guard (median luma < 0.32 => dark background, do not stretch!)
+    // Auto-Photometry Normalizer (`applyWhiteBalance === true` or `"auto"`):
+    //   1. Dark-mode UI (median < 0.32): keep RAW untouched!
+    //   2. Well-exposed bright screen (p95 >= 0.78, e.g. iPhone HDR MOV): keep RAW untouched so [0.85..1.0] white stroke halos are NEVER clipped!
+    //   3. Underexposed gray screen (median >= 0.32 && p95 < 0.78, e.g. 0.58 gray WeChat video): stretch [p2..p96] -> [0..1]!
+    if (applyWhiteBalance !== false) {
       const lumaHist = new Uint32Array(128);
       for (let i = 0; i < NN; i++) {
         const lum = 0.299 * rgb[i] + 0.587 * rgb[NN + i] + 0.114 * rgb[2 * NN + i];
         lumaHist[Math.min(127, Math.max(0, Math.floor(lum * 127.99)))]++;
       }
-      let accM = 0, medianLum = 0.5;
+      let acc = 0, medianLum = 0.5, p95Lum = 0.95, blackFloor = 0.0;
+      const tgtLow = Math.floor(NN * 0.02);
+      const tgtMed = NN >> 1;
+      const tgt95 = Math.floor(NN * 0.95);
+      let gotLow = false, gotMed = false, got95 = false;
       for (let b = 0; b < 128; b++) {
-        accM += lumaHist[b];
-        if (accM >= (NN >> 1)) {
-          medianLum = (b + 0.5) / 128.0;
-          break;
-        }
+        acc += lumaHist[b];
+        if (!gotLow && acc >= tgtLow) { blackFloor = Math.min(0.32, b / 128.0); gotLow = true; }
+        if (!gotMed && acc >= tgtMed) { medianLum = (b + 0.5) / 128.0; gotMed = true; }
+        if (!got95 && acc >= tgt95)   { p95Lum = (b + 0.5) / 128.0; got95 = true; break; }
       }
-      if (medianLum >= 0.32) {
-        let accL = 0, blackFloor = 0.0;
-        const tgtLow = Math.floor(NN * 0.02);
-        for (let b = 0; b < 128; b++) {
-          accL += lumaHist[b];
-          if (accL >= tgtLow) {
-            blackFloor = Math.min(0.32, b / 128.0);
-            break;
-          }
-        }
+      if (medianLum >= 0.32 && p95Lum < 0.78) {
         for (let ch = 0; ch < 3; ch++) {
           const base = ch * NN;
           const hist = new Uint32Array(128);
           for (let i = 0; i < NN; i++) {
             hist[Math.min(127, Math.max(0, Math.floor(rgb[base + i] * 127.99)))]++;
           }
-          let acc = 0, whitePt = 0.98;
-          const tgtHigh = Math.floor(NN * 0.88);
+          let accC = 0, whitePt = 0.96;
+          const tgtHigh = Math.floor(NN * 0.95);
           for (let b = 0; b < 128; b++) {
-            acc += hist[b];
-            if (acc >= tgtHigh) {
+            accC += hist[b];
+            if (accC >= tgtHigh) {
               whitePt = Math.max(blackFloor + 0.28, (b + 0.5) / 128.0);
               break;
             }
           }
-          if (whitePt < 0.95 || blackFloor > 0.02) {
-            const invSpan = 1.0 / Math.max(0.28, whitePt - blackFloor);
-            for (let i = 0; i < NN; i++) {
-              rgb[base + i] = Math.min(1.0, Math.max(0.0, (rgb[base + i] - blackFloor) * invSpan));
-            }
+          const invSpan = 1.0 / Math.max(0.28, whitePt - blackFloor);
+          for (let i = 0; i < NN; i++) {
+            rgb[base + i] = Math.min(1.0, Math.max(0.0, (rgb[base + i] - blackFloor) * invSpan));
           }
         }
       }
@@ -634,10 +645,27 @@
     return rgb;
   }
 
+  function logitsToRawBits(logits) {
+    const bits = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) bits[i] = logits[i] >= 0.0 ? 1 : 0;
+    return bits;
+  }
+
+  function cosineLogits(la, lb) {
+    let dot = 0.0, na = 0.0, nb = 0.0;
+    for (let i = 0; i < 32; i++) {
+      dot += la[i] * lb[i];
+      na += la[i] * la[i];
+      nb += lb[i] * lb[i];
+    }
+    return dot / (Math.sqrt(na * nb) + 1e-6);
+  }
+
   function computeLockVerdict(zHistory, frameBitsHistory, cumLogits) {
     if (!frameBitsHistory || frameBitsHistory.length === 0) {
       return { isLocked: false, consistencyPct: 50.0, topQZ: 0.0 };
     }
+    // Compare raw per-frame/per-region decoded bits against raw cumulative sign (unbiased by BCH snapping!)
     const predCum = new Uint8Array(32);
     for (let b = 0; b < 32; b++) predCum[b] = cumLogits[b] >= 0.0 ? 1 : 0;
 
@@ -657,7 +685,7 @@
     if (frameBitsHistory.length < 3) {
       isLocked = topQZ >= 2.82;
     } else {
-      isLocked = (consistencyPct >= 62.5 && topQZ >= 2.82) || (consistencyPct >= 65.0 && topQZ >= 2.55);
+      isLocked = (consistencyPct >= 62.5 && topQZ >= 2.75) || (consistencyPct >= 65.0 && topQZ >= 2.48);
     }
     return { isLocked, consistencyPct, topQZ };
   }
@@ -961,6 +989,8 @@
     findBestTextCenters,
     grabScaledCenterCrop256,
     logitsToPayloadInfo,
+    logitsToRawBits,
+    cosineLogits,
     computeLockVerdict,
     drawTopLeftHudCanvas,
   };

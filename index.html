@@ -874,93 +874,140 @@ async function startVideoBlindDecodeAndRender() {
     const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "7", 10);
     const offCropCanvas = document.createElement("canvas");
 
-    // Step 1: Automatic Text-Dense Region Detection + Wide-to-Macro Multi-Scale Calibration
-    await seekVideoTo(srcVideo, dur * 0.35);
+    // Step 1: 4x3 Quadrant Interior Text Detection + Cross-Region Payload Coherence Scale Calibration!
+    await seekVideoTo(srcVideo, dur * 0.30);
     const topCenters = window.EASSDecoderEngine.findBestTextCenters(srcVideo, vw, vh);
-    const primaryCenter = [topCenters[0].fx, topCenters[0].fy];
-    const secondaryCenter = topCenters[1] ? [topCenters[1].fx, topCenters[1].fy] : primaryCenter;
+    const minSide = Math.min(vw, vh);
 
-    const scalePyramid = [
-      { sc: "native_0.65x", wb: false, label: "Retina 0.65x" },
-      { sc: "native_center", wb: false, label: "1:1 Screen" },
-      { sc: 256, wb: false, label: "256p Auto" },
-      { sc: 368, wb: true,  label: "368p WB" },
-      { sc: 520, wb: true,  label: "520p WB" },
-      { sc: 740, wb: true,  label: "740p WB" },
-      { sc: 980, wb: true,  label: "980p Wide-WB" },
-      { sc: 1240, wb: false, label: "1240p BrowserFit" },
-    ];
-    const candidateConfigs = [];
-    for (let idx = 0; idx < scalePyramid.length; idx++) {
-      candidateConfigs.push({ ...scalePyramid[idx], idx, center: primaryCenter, cTag: topCenters[0].tag });
+    const rawScales = [240, 320, 420, 520, 650, 820, 1040, 1240].filter(s => s <= Math.round(minSide * 1.28));
+    if (minSide >= 256 && rawScales.every(s => Math.abs(s - minSide) > 36)) {
+      rawScales.push(minSide);
+      rawScales.sort((a, b) => a - b);
     }
-    // Also probe 2nd & 3rd stroke-rich regions (e.g., right-pane non-fullscreen browser recording!) at core scales
-    for (let ci = 1; ci < topCenters.length; ci++) {
-      const cFrac = [topCenters[ci].fx, topCenters[ci].fy];
-      for (const idx of [1, 3, 4]) {
-        candidateConfigs.push({ ...scalePyramid[idx], idx, center: cFrac, cTag: topCenters[ci].tag });
-      }
-    }
+    const scalePyramid = rawScales.map(s => ({ sc: s, wb: "auto", label: `${s}p Auto` }));
 
-    let bestCfg = candidateConfigs[2];
-    let bestCalibScore = -1e9;
-
-    pTxt.textContent = "阶段 1/3：正在自动定位画面文字密集区并盲搜索最佳缩放尺度...";
+    pTxt.textContent = "阶段 1/3：正在跨文字段落检验频域晶格相干性，盲锁定最佳物理缩放尺度...";
     const cumLogits = new Float64Array(32);
     let bestZGlobal = 0.0;
 
-    for (let si = 0; si < candidateConfigs.length; si++) {
-      const cfg = candidateConfigs[si];
-      pBar.style.width = `${6 + Math.round(((si + 1) / candidateConfigs.length) * 18)}%`;
-      const rgb256 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, cfg.sc, offCropCanvas, cfg.wb, cfg.center);
-      const pr = await window.EASSDecoderEngine.probeScaleLock256(rgb256, window.ort, "");
-      if (pr.zSync > bestCalibScore) {
-        bestCalibScore = pr.zSync;
-        bestCfg = cfg;
+    // 1A. Fast Whitener+FFT Z-probe across all scales on top-4 separated regions to shortlist top-5 scales (~1.6s)
+    const regList = topCenters.slice(0, 4).map(c => ({ frac: [c.fx, c.fy], tag: c.tag }));
+    const probeRanks = [];
+    for (let si = 0; si < scalePyramid.length; si++) {
+      const sp = scalePyramid[si];
+      pBar.style.width = `${6 + Math.round(((si + 1) / scalePyramid.length) * 10)}%`;
+      const zs = [];
+      for (let ri = 0; ri < regList.length; ri++) {
+        const rgbR = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[ri].frac);
+        const prR = await window.EASSDecoderEngine.probeScaleLock256(rgbR, window.ort, "");
+        zs.push(prR.rawZSync);
+      }
+      zs.sort((a, b) => b - a);
+      probeRanks.push({ idx: si, zRank: 0.68 * zs[0] + 0.32 * (zs[1] !== undefined ? zs[1] : zs[0]) });
+      await new Promise(r => setTimeout(r, 0));
+    }
+    probeRanks.sort((a, b) => b.zRank - a.zRank);
+    const shortlist = probeRanks.slice(0, Math.min(6, probeRanks.length)).map(x => x.idx);
+
+    // 1B. Full Cross-Region Payload Coherence check on shortlisted scales (correlates separated paragraphs R0..R3!)
+    await seekVideoTo(srcVideo, dur * 0.62);
+    let bestPairScaleIdx = shortlist[0] || 0;
+    let bestPairCenters = [regList[0].frac, regList[1] ? regList[1].frac : regList[0].frac];
+    let bestPairTags = [regList[0].tag, regList[1] ? regList[1].tag : regList[0].tag];
+    let bestPairScore = -1e9;
+    let bestPairCoh = -1.0;
+
+    let bestSingleScaleIdx = shortlist[0] || 0;
+    let bestSingleCenter = regList[0].frac;
+    let bestSingleTag = regList[0].tag;
+    let bestSingleScore = -1e9;
+
+    for (let k = 0; k < shortlist.length; k++) {
+      const si = shortlist[k];
+      const sp = scalePyramid[si];
+      pBar.style.width = `${16 + Math.round(((k + 1) / shortlist.length) * 12)}%`;
+      const decs = [];
+      for (let ri = 0; ri < regList.length; ri++) {
+        const rgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[ri].frac);
+        const dRes = await window.EASSDecoderEngine.decodeCrop256(rgb, window.ort, "");
+        decs.push(dRes);
+        const sScore = dRes.zSync + 0.65 * (dRes.absMargin || 0.0);
+        if (sScore > bestSingleScore) {
+          bestSingleScore = sScore;
+          bestSingleScaleIdx = si;
+          bestSingleCenter = regList[ri].frac;
+          bestSingleTag = regList[ri].tag;
+        }
+      }
+      for (let a = 0; a < regList.length; a++) {
+        for (let b = a + 1; b < regList.length; b++) {
+          if (Math.min(decs[a].zSync, decs[b].zSync) < 2.45) continue;
+          const coh = window.EASSDecoderEngine.cosineLogits(decs[a].logits, decs[b].logits);
+          const pairScore = 0.5 * (decs[a].zSync + decs[b].zSync) + 2.8 * coh + 0.35 * ((decs[a].absMargin || 0.0) + (decs[b].absMargin || 0.0));
+          if (pairScore > bestPairScore) {
+            bestPairScore = pairScore;
+            bestPairCoh = coh;
+            bestPairScaleIdx = si;
+            bestPairCenters = [regList[a].frac, regList[b].frac];
+            bestPairTags = [regList[a].tag, regList[b].tag];
+          }
+        }
       }
       await new Promise(r => setTimeout(r, 0));
     }
+
+    // Use Dual-Region Coherent Voting when >=2 regions genuinely share the watermark (bestPairCoh >= 0.42);
+    // fall back to Single Highest-Lock Region for non-fullscreen single-pane window recordings!
+    const useDualRegions = (bestPairCoh >= 0.42) && (bestPairScore >= bestSingleScore - 0.35);
+    const bestScaleIdx = useDualRegions ? bestPairScaleIdx : bestSingleScaleIdx;
+    const activeCenters = useDualRegions ? bestPairCenters : [bestSingleCenter];
+    const activeTagStr = useDualRegions ? `${bestPairTags[0]}+${bestPairTags[1]}` : bestSingleTag;
 
     // Step 2: Dynamic Zoom-Tracking Keyframe Blind Decoding across the full video duration!
     const frameTimeline = [];
     const zHist = [];
     const bitsHist = [];
-    let curScaleIdx = bestCfg.idx;
-    let activeCenter = bestCfg.center;
+    let curScaleIdx = bestScaleIdx;
+    let bestCfg = { ...scalePyramid[curScaleIdx], label: `${scalePyramid[curScaleIdx].sc}p ${activeTagStr}` };
 
     for (let i = 0; i < nProbes; i++) {
       const tSec = ((i + 0.5) / nProbes) * dur;
       await seekVideoTo(srcVideo, tSec);
 
-      // Keep calibrated pane center (e.g. RightStage on browser recordings) while dynamically tracking zoom scales!
-
       const neighborIdxs = [curScaleIdx];
       if (curScaleIdx > 0) neighborIdxs.push(curScaleIdx - 1);
       if (curScaleIdx + 1 < scalePyramid.length) neighborIdxs.push(curScaleIdx + 1);
 
-      let winSp = scalePyramid[curScaleIdx];
-      let winRgb = null;
+      let winIdx = curScaleIdx;
       let winProbeZ = -1e9;
       for (const nIdx of neighborIdxs) {
         const sp = scalePyramid[nIdx];
-        const candRgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, sp.wb, activeCenter);
+        const candRgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, activeCenters[0]);
         const pr = await window.EASSDecoderEngine.probeScaleLock256(candRgb, window.ort, "");
-        if (pr.zSync > winProbeZ) {
-          winProbeZ = pr.zSync;
-          winSp = sp;
-          winRgb = candRgb;
-          curScaleIdx = nIdx;
+        if (pr.rawZSync > winProbeZ) {
+          winProbeZ = pr.rawZSync;
+          winIdx = nIdx;
         }
       }
-      bestCfg = { ...winSp, idx: curScaleIdx, center: activeCenter };
-      const dec = await window.EASSDecoderEngine.decodeCrop256(winRgb, window.ort, "");
+      curScaleIdx = winIdx;
+      const sp = scalePyramid[curScaleIdx];
+      bestCfg = { ...sp, label: `${sp.sc}p ${activeTagStr}` };
 
-      const w = Math.max(0.01, Math.pow(Math.max(0.0, dec.zSync - 2.10), 2.6));
-      for (let b = 0; b < 32; b++) cumLogits[b] += w * dec.logits[b];
-      if (dec.zSync > bestZGlobal) bestZGlobal = dec.zSync;
+      const frameDecs = [];
+      for (const cFrac of activeCenters) {
+        const rgbSub = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, cFrac);
+        frameDecs.push(await window.EASSDecoderEngine.decodeCrop256(rgbSub, window.ort, ""));
+      }
 
-      zHist.push(dec.zSync);
-      bitsHist.push(window.EASSDecoderEngine.logitsToPayloadInfo(dec.logits).bits);
+      let dec = frameDecs[0];
+      for (const dSub of frameDecs) {
+        const w = Math.max(0.02, Math.pow(Math.max(0.0, dSub.zSync - 1.85), 2.2));
+        for (let b = 0; b < 32; b++) cumLogits[b] += w * dSub.logits[b];
+        if (dSub.zSync > bestZGlobal) bestZGlobal = dSub.zSync;
+        if (dSub.zSync > dec.zSync) dec = dSub;
+        zHist.push(dSub.zSync);
+        bitsHist.push(window.EASSDecoderEngine.logitsToRawBits(dSub.logits));
+      }
       const curVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits);
       const curInfo = updateDecodedBannerUI(cumLogits, Math.max(bestZGlobal, dec.zSync), bestCfg.label, dec.specRgba80, dec.rectRgba256, curVerdict);
 
