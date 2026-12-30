@@ -357,6 +357,9 @@
     };
   }
 
+  const ENGINE_VERSION = "20261230v3";
+  let glHdrCtxState = null;
+
   // ---------------- ONNX SESSION LOADER ----------------
   async function initSessions(ortLib, modelDirPrefix) {
     if (sessionsPromise) return sessionsPromise;
@@ -372,6 +375,7 @@
       }
     }
     if (!basePrefix.endsWith("/")) basePrefix += "/";
+    const qSuffix = /^https?:/i.test(basePrefix) ? `?v=${ENGINE_VERSION}` : "";
 
     if (ort.env && ort.env.wasm) {
       ort.env.wasm.numThreads = 1; // Works cleanly on GitHub Pages without COOP/COEP headers!
@@ -379,9 +383,9 @@
     }
     const opts = { executionProviders: ["wasm"] };
     sessionsPromise = Promise.all([
-      ort.InferenceSession.create(basePrefix + "eass_whitener.onnx", opts),
-      ort.InferenceSession.create(basePrefix + "eass_refiner.onnx", opts),
-      ort.InferenceSession.create(basePrefix + "eass_extractor.onnx", opts),
+      ort.InferenceSession.create(basePrefix + "eass_whitener.onnx" + qSuffix, opts),
+      ort.InferenceSession.create(basePrefix + "eass_refiner.onnx" + qSuffix, opts),
+      ort.InferenceSession.create(basePrefix + "eass_extractor.onnx" + qSuffix, opts),
     ]).then(([sW, sR, sE]) => ({ ort, sW, sR, sE }));
     return sessionsPromise;
   }
@@ -562,11 +566,166 @@
     return chosen;
   }
 
+  /**
+   * Self-validating WebGL2 RGBA16F Float HDR Video Crop Sampler:
+   * Preserves >1.0 EDR highlights and 10-bit fractional precision on iPhone HLG / Dolby Vision `.MOV`
+   * videos before falling back to wide-gamut Canvas 2D when WebGL2 float FBOs are unavailable.
+   */
+  function getOrInitWebGL2FloatSampler() {
+    if (glHdrCtxState !== null) return glHdrCtxState;
+    if (typeof document === "undefined" || !document.createElement) {
+      glHdrCtxState = false;
+      return false;
+    }
+    try {
+      const glCanvas = document.createElement("canvas");
+      glCanvas.width = 256;
+      glCanvas.height = 256;
+      const gl = glCanvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        premultipliedAlpha: false,
+        preserveDrawingBuffer: true,
+      });
+      if (!gl) { glHdrCtxState = false; return false; }
+      const extFloat = gl.getExtension("EXT_color_buffer_float");
+      if (!extFloat) { glHdrCtxState = false; return false; }
+
+      const vsSrc = `#version 300 es
+        in vec2 a_pos;
+        uniform vec4 u_crop; // (sx/W, sy/H, cw/W, ch/H)
+        uniform float u_flipY;
+        out vec2 v_uv;
+        void main() {
+          vec2 u01 = a_pos * 0.5 + 0.5;
+          float vy = u_flipY > 0.5 ? (1.0 - u01.y) : u01.y;
+          v_uv = vec2(u_crop.x + u01.x * u_crop.z, u_crop.y + vy * u_crop.w);
+          gl_Position = vec4(a_pos, 0.0, 1.0);
+        }`;
+      const fsSrc = `#version 300 es
+        precision highp float;
+        uniform sampler2D u_tex;
+        in vec2 v_uv;
+        out vec4 outColor;
+        void main() {
+          outColor = texture(u_tex, clamp(v_uv, vec2(0.0), vec2(1.0)));
+        }`;
+      function compileSh(type, src) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+        return sh;
+      }
+      const prog = gl.createProgram();
+      gl.attachShader(prog, compileSh(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(prog, compileSh(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("GL link failed");
+
+      const quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const locPos = gl.getAttribLocation(prog, "a_pos");
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+      // Float16 FBO target (256x256) for unclamped gl.readPixels(..., gl.FLOAT)
+      const fboTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, fboTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 256, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        glHdrCtxState = false;
+        return false;
+      }
+
+      const srcTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+      const uCrop = gl.getUniformLocation(prog, "u_crop");
+      const uFlipY = gl.getUniformLocation(prog, "u_flipY");
+      const uTex = gl.getUniformLocation(prog, "u_tex");
+      const readBuf = new Float32Array(256 * 256 * 4);
+
+      // Self-test orientation on a 4x4 synthetic canvas (top=Red, bottom=Blue)
+      const tst = document.createElement("canvas");
+      tst.width = 4; tst.height = 4;
+      const tctx = tst.getContext("2d");
+      tctx.fillStyle = "#ff0000"; tctx.fillRect(0, 0, 4, 2);
+      tctx.fillStyle = "#0000ff"; tctx.fillRect(0, 2, 4, 2);
+
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, tst);
+
+      let chosenFlipY = 0.0;
+      let valid = false;
+      for (const candFlip of [0.0, 1.0]) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.viewport(0, 0, 256, 256);
+        gl.useProgram(prog);
+        gl.bindVertexArray(vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(uTex, 0);
+        gl.uniform4f(uCrop, 0.0, 0.0, 1.0, 1.0);
+        gl.uniform1f(uFlipY, candFlip);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.FLOAT, readBuf);
+        // Row 10 (top) must be Red (R>0.8, B<0.2) and Row 245 (bottom) must be Blue (B>0.8, R<0.2)
+        const topIdx = (10 * 256 + 128) * 4;
+        const botIdx = (245 * 256 + 128) * 4;
+        if (readBuf[topIdx] > 0.8 && readBuf[topIdx + 2] < 0.2 && readBuf[botIdx + 2] > 0.8 && readBuf[botIdx] < 0.2) {
+          chosenFlipY = candFlip;
+          valid = true;
+          break;
+        }
+      }
+      if (!valid) { glHdrCtxState = false; return false; }
+
+      glHdrCtxState = { gl, prog, vao, fbo, srcTex, uCrop, uFlipY, uTex, readBuf, flipY: chosenFlipY, lastUploadedSource: null };
+      return glHdrCtxState;
+    } catch (e) {
+      glHdrCtxState = false;
+      return false;
+    }
+  }
+
+  /**
+   * Explicitly uploads the current decoded video frame (or canvas/image) into the WebGL2 RGBA16F
+   * float texture ONCE per seek timestamp so all multi-scale crops sample the exact same frozen
+   * 16-bit float frame without repeated VideoFrame GPU transfers or highlight clipping!
+   */
+  function uploadSourceToFloatSampler(sourceEl) {
+    const st = getOrInitWebGL2FloatSampler();
+    if (!st || !sourceEl || sourceEl._rgba) return false;
+    try {
+      const { gl, srcTex } = st;
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, sourceEl);
+      st.lastUploadedSource = sourceEl;
+      return true;
+    } catch (e) {
+      st.lastUploadedSource = null;
+      return false;
+    }
+  }
+
   function grabScaledCenterCrop256(sourceEl, srcW, srcH, shortSide, offCanvas, applyWhiteBalance, centerFrac) {
-    const c = offCanvas || document.createElement("canvas");
-    c.width = 256;
-    c.height = 256;
-    const ctx = c.getContext("2d", { willReadFrequently: true });
     const fx = centerFrac ? centerFrac[0] : 0.5;
     const fy = centerFrac ? centerFrac[1] : 0.5;
 
@@ -585,17 +744,73 @@
 
     const sx = Math.max(0, Math.min(srcW - cropSrcW, fx * srcW - cropSrcW * 0.5));
     const sy = Math.max(0, Math.min(srcH - cropSrcH, fy * srcH - cropSrcH * 0.5));
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.drawImage(sourceEl, sx, sy, cropSrcW, cropSrcH, 0, 0, 256, 256);
-
-    const rgba = ctx.getImageData(0, 0, 256, 256).data;
     const NN = 256 * 256;
     const rgb = new Float32Array(3 * NN);
-    for (let p = 0; p < NN; p++) {
-      rgb[p] = rgba[p * 4] / 255.0;
-      rgb[NN + p] = rgba[p * 4 + 1] / 255.0;
-      rgb[2 * NN + p] = rgba[p * 4 + 2] / 255.0;
+
+    let usedFloatGl = false;
+    const st = (!sourceEl || sourceEl._rgba) ? false : getOrInitWebGL2FloatSampler();
+    if (st) {
+      try {
+        const { gl, prog, vao, fbo, srcTex, uCrop, uFlipY, uTex, readBuf, flipY } = st;
+        if (st.lastUploadedSource !== sourceEl) {
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.bindTexture(gl.TEXTURE_2D, srcTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, sourceEl);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.viewport(0, 0, 256, 256);
+        gl.useProgram(prog);
+        gl.bindVertexArray(vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(uTex, 0);
+        gl.uniform4f(uCrop, sx / srcW, sy / srcH, cropSrcW / srcW, cropSrcH / srcH);
+        gl.uniform1f(uFlipY, flipY);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.FLOAT, readBuf);
+
+        let maxVal = 0.0;
+        for (let p = 0; p < NN; p++) {
+          const r = Math.max(0.0, readBuf[p * 4]);
+          const g = Math.max(0.0, readBuf[p * 4 + 1]);
+          const b = Math.max(0.0, readBuf[p * 4 + 2]);
+          rgb[p] = r;
+          rgb[NN + p] = g;
+          rgb[2 * NN + p] = b;
+          if (r > maxVal) maxVal = r;
+          if (g > maxVal) maxVal = g;
+          if (b > maxVal) maxVal = b;
+        }
+        // If EDR/HDR values exceed 1.0, linearly compress headroom into [0..0.96] with ZERO white-halo clipping!
+        if (maxVal > 1.01) {
+          const invHdr = 0.96 / maxVal;
+          for (let i = 0; i < 3 * NN; i++) rgb[i] = Math.min(1.0, rgb[i] * invHdr);
+        }
+        if (maxVal > 0.001) usedFloatGl = true;
+      } catch (e) {
+        usedFloatGl = false;
+      }
+    }
+
+    if (!usedFloatGl) {
+      const c = offCanvas || document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      let ctx = null;
+      try {
+        ctx = c.getContext("2d", { willReadFrequently: true, colorSpace: "display-p3" });
+      } catch (e) {}
+      if (!ctx) ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.drawImage(sourceEl, sx, sy, cropSrcW, cropSrcH, 0, 0, 256, 256);
+
+      const rgba = ctx.getImageData(0, 0, 256, 256).data;
+      for (let p = 0; p < NN; p++) {
+        rgb[p] = rgba[p * 4] / 255.0;
+        rgb[NN + p] = rgba[p * 4 + 1] / 255.0;
+        rgb[2 * NN + p] = rgba[p * 4 + 2] / 255.0;
+      }
     }
 
     // Auto-Photometry Normalizer (`applyWhiteBalance === true` or `"auto"`):
@@ -661,7 +876,7 @@
     return dot / (Math.sqrt(na * nb) + 1e-6);
   }
 
-  function computeLockVerdict(zHistory, frameBitsHistory, cumLogits) {
+  function computeLockVerdict(zHistory, frameBitsHistory, cumLogits, weightHistory) {
     if (!frameBitsHistory || frameBitsHistory.length === 0) {
       return { isLocked: false, consistencyPct: 50.0, topQZ: 0.0 };
     }
@@ -669,25 +884,47 @@
     const predCum = new Uint8Array(32);
     for (let b = 0; b < 32; b++) predCum[b] = cumLogits[b] >= 0.0 ? 1 : 0;
 
-    let agreeSum = 0.0;
+    let rawAgreeSum = 0.0;
+    let wAgreeSum = 0.0;
+    let wTot = 0.0;
     for (let fi = 0; fi < frameBitsHistory.length; fi++) {
       const fb = frameBitsHistory[fi];
       let match = 0;
       for (let b = 0; b < 32; b++) if (fb[b] === predCum[b]) match++;
-      agreeSum += (match / 32.0) * 100.0;
+      const pct = (match / 32.0) * 100.0;
+      rawAgreeSum += pct;
+      const zVal = zHistory[fi] !== undefined ? zHistory[fi] : 2.2;
+      const w = (weightHistory && weightHistory[fi] !== undefined)
+        ? weightHistory[fi]
+        : Math.max(0.04, Math.pow(Math.max(0.0, zVal - 1.85), 2.2));
+      wAgreeSum += w * pct;
+      wTot += w;
     }
-    const consistencyPct = agreeSum / frameBitsHistory.length;
+    const rawConsistency = rawAgreeSum / frameBitsHistory.length;
+    const weightedConsistency = wTot > 1e-8 ? (wAgreeSum / wTot) : rawConsistency;
+    // Blend lock-weighted consistency (immune to 2-3 motion-blurred zoom frames) with raw consistency
+    const consistencyPct = 0.68 * weightedConsistency + 0.32 * rawConsistency;
+
     const zSorted = zHistory.slice().sort((a, b) => a - b);
     const qIdx = Math.min(zSorted.length - 1, Math.floor(zSorted.length * 0.75));
     const topQZ = zSorted[qIdx] || 0.0;
 
+    // Coding-theoretic BCH(32,21,d=6) syndrome check (random noise hits d=0 with p=0.048%, d<=1 with p=1.6%)
+    const bch = softDecodeBCH32(cumLogits);
+    const exactBchLock = bch !== null && (
+      (bch.correctedBits === 0 && consistencyPct >= 57.0 && topQZ >= 2.35) ||
+      (bch.correctedBits === 1 && consistencyPct >= 60.0 && topQZ >= 2.45)
+    );
+
     let isLocked = false;
     if (frameBitsHistory.length < 3) {
-      isLocked = topQZ >= 2.82;
+      isLocked = topQZ >= 2.80 || exactBchLock;
     } else {
-      isLocked = (consistencyPct >= 62.5 && topQZ >= 2.75) || (consistencyPct >= 65.0 && topQZ >= 2.48);
+      isLocked = (consistencyPct >= 62.5 && topQZ >= 2.70) ||
+                 (consistencyPct >= 65.0 && topQZ >= 2.45) ||
+                 exactBchLock;
     }
-    return { isLocked, consistencyPct, topQZ };
+    return { isLocked, consistencyPct, rawConsistency, weightedConsistency, topQZ, bchCorrected: bch ? bch.correctedBits : -1 };
   }
 
   const BCH_ALPH = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-";
@@ -983,7 +1220,9 @@
   }
 
   global.EASSDecoderEngine = {
+    ENGINE_VERSION,
     initSessions,
+    uploadSourceToFloatSampler,
     probeScaleLock256,
     decodeCrop256,
     findBestTextCenters,

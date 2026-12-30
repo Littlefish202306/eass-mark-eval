@@ -528,7 +528,7 @@
         <div style="font-size:12.5px;color:var(--muted);" id="videoMetaLabel">尚未载入视频</div>
       </div>
       <div class="canvas-area" style="background:#0f172a;flex-direction:column;gap:10px;">
-        <video id="srcHiddenVideo" playsinline muted style="display:none;"></video>
+        <video id="srcHiddenVideo" playsinline muted preload="auto" style="position:fixed;left:-9999px;top:0;width:320px;height:180px;opacity:0.001;pointer-events:none;z-index:-1;"></video>
         <canvas id="videoRenderCanvas" width="960" height="540"></canvas>
         <video id="exportedVideoPlayer" controls playsinline class="hidden"></video>
       </div>
@@ -560,10 +560,10 @@
   </div>
 </div>
 
-<script src="ort.wasm.min.js"></script>
-<script src="eass_32b_weights.js"></script>
-<script src="eass_embedder_engine.js"></script>
-<script src="eass_decoder_engine.js"></script>
+<script src="ort.wasm.min.js?v=20261230v3"></script>
+<script src="eass_32b_weights.js?v=20261230v3"></script>
+<script src="eass_embedder_engine.js?v=20261230v3"></script>
+<script src="eass_decoder_engine.js?v=20261230v3"></script>
 <script>
 // ==================== TAB SWITCHING & INIT ====================
 let activeMainTab = "custom";
@@ -738,13 +738,49 @@ let exportedBlobUrl = "";
 let exportedExt = "mp4";
 let isDecodingVideo = false;
 
-function seekVideoTo(videoEl, timeSec) {
-  return new Promise((resolve, reject) => {
-    const clamped = Math.max(0, Math.min(timeSec, Math.max(0, (videoEl.duration || 1) - 0.02)));
-    const onSeeked = () => {
-      videoEl.removeEventListener("seeked", onSeeked);
+function waitNextDecodedFrame(videoEl) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (window.EASSDecoderEngine && window.EASSDecoderEngine.uploadSourceToFloatSampler) {
+        window.EASSDecoderEngine.uploadSourceToFloatSampler(videoEl);
+      }
       resolve();
     };
+    const timer = setTimeout(finish, 140);
+    if (typeof videoEl.requestVideoFrameCallback === "function") {
+      videoEl.requestVideoFrameCallback(() => {
+        clearTimeout(timer);
+        requestAnimationFrame(finish);
+      });
+    } else {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        clearTimeout(timer);
+        finish();
+      }));
+    }
+  });
+}
+
+function seekVideoTo(videoEl, timeSec) {
+  return new Promise(resolve => {
+    const dur = videoEl.duration || 1.0;
+    const clamped = Math.max(0.005, Math.min(timeSec, Math.max(0.005, dur - 0.03)));
+    if (Math.abs((videoEl.currentTime || 0) - clamped) < 0.004 && videoEl.readyState >= 2) {
+      waitNextDecodedFrame(videoEl).then(resolve);
+      return;
+    }
+    let done = false;
+    const finishSeek = () => {
+      if (done) return;
+      done = true;
+      videoEl.removeEventListener("seeked", onSeeked);
+      waitNextDecodedFrame(videoEl).then(resolve);
+    };
+    const onSeeked = () => finishSeek();
+    setTimeout(finishSeek, 450);
     videoEl.addEventListener("seeked", onSeeked);
     videoEl.currentTime = clamped;
   });
@@ -862,10 +898,10 @@ async function startVideoBlindDecodeAndRender() {
   renderCanvas.classList.remove("hidden");
 
   try {
-    pTxt.textContent = "正在初始化 ONNX Runtime Web 盲同步神经网络模型 (首次加载约 1–2 秒)...";
-    pBar.style.width = "6%";
+    pTxt.textContent = "正在初始化 ONNX Runtime Web v3.0 (HDR-Float + 逐帧全尺度盲同步) 模型...";
+    pBar.style.width = "5%";
     await window.EASSDecoderEngine.initSessions(window.ort, "");
-    ortBadge.textContent = "● ONNX 盲解码器已就绪";
+    ortBadge.textContent = "● ONNX v3.0 (HDR-Float 逐帧全尺度)";
     ortBadge.style.color = "var(--success)";
 
     const vw = srcVideo.videoWidth;
@@ -873,142 +909,109 @@ async function startVideoBlindDecodeAndRender() {
     const dur = Math.max(0.2, srcVideo.duration || 2.0);
     const nProbes = parseInt(document.getElementById("probeFramesSelect").value || "7", 10);
     const offCropCanvas = document.createElement("canvas");
+    const findTmpCanvas = document.createElement("canvas");
 
-    // Step 1: 4x3 Quadrant Interior Text Detection + Cross-Region Payload Coherence Scale Calibration!
-    await seekVideoTo(srcVideo, dur * 0.30);
-    const topCenters = window.EASSDecoderEngine.findBestTextCenters(srcVideo, vw, vh);
+    // Wide-to-Macro 10-Scale Pyramid (covers <10% extreme macro 240p all the way up to 1540p distant full-screen shots!)
     const minSide = Math.min(vw, vh);
-
-    const rawScales = [240, 320, 420, 520, 650, 820, 1040, 1240].filter(s => s <= Math.round(minSide * 1.28));
+    const rawScales = [240, 320, 420, 520, 650, 820, 1040, 1260, 1520].filter(s => s <= Math.round(minSide * 1.55));
     if (minSide >= 256 && rawScales.every(s => Math.abs(s - minSide) > 36)) {
       rawScales.push(minSide);
       rawScales.sort((a, b) => a - b);
     }
-    const scalePyramid = rawScales.map(s => ({ sc: s, wb: "auto", label: `${s}p Auto` }));
+    const scalePyramid = rawScales.map(s => ({ sc: s, wb: "auto", label: `${s}p` }));
 
-    pTxt.textContent = "阶段 1/3：正在跨文字段落检验频域晶格相干性，盲锁定最佳物理缩放尺度...";
     const cumLogits = new Float64Array(32);
     let bestZGlobal = 0.0;
-
-    // 1A. Fast Whitener+FFT Z-probe across all scales on top-4 separated regions to shortlist top-5 scales (~1.6s)
-    const regList = topCenters.slice(0, 4).map(c => ({ frac: [c.fx, c.fy], tag: c.tag }));
-    const probeRanks = [];
-    for (let si = 0; si < scalePyramid.length; si++) {
-      const sp = scalePyramid[si];
-      pBar.style.width = `${6 + Math.round(((si + 1) / scalePyramid.length) * 10)}%`;
-      const zs = [];
-      for (let ri = 0; ri < regList.length; ri++) {
-        const rgbR = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[ri].frac);
-        const prR = await window.EASSDecoderEngine.probeScaleLock256(rgbR, window.ort, "");
-        zs.push(prR.rawZSync);
-      }
-      zs.sort((a, b) => b - a);
-      probeRanks.push({ idx: si, zRank: 0.68 * zs[0] + 0.32 * (zs[1] !== undefined ? zs[1] : zs[0]) });
-      await new Promise(r => setTimeout(r, 0));
-    }
-    probeRanks.sort((a, b) => b.zRank - a.zRank);
-    const shortlist = probeRanks.slice(0, Math.min(6, probeRanks.length)).map(x => x.idx);
-
-    // 1B. Full Cross-Region Payload Coherence check on shortlisted scales (correlates separated paragraphs R0..R3!)
-    await seekVideoTo(srcVideo, dur * 0.62);
-    let bestPairScaleIdx = shortlist[0] || 0;
-    let bestPairCenters = [regList[0].frac, regList[1] ? regList[1].frac : regList[0].frac];
-    let bestPairTags = [regList[0].tag, regList[1] ? regList[1].tag : regList[0].tag];
-    let bestPairScore = -1e9;
-    let bestPairCoh = -1.0;
-
-    let bestSingleScaleIdx = shortlist[0] || 0;
-    let bestSingleCenter = regList[0].frac;
-    let bestSingleTag = regList[0].tag;
-    let bestSingleScore = -1e9;
-
-    for (let k = 0; k < shortlist.length; k++) {
-      const si = shortlist[k];
-      const sp = scalePyramid[si];
-      pBar.style.width = `${16 + Math.round(((k + 1) / shortlist.length) * 12)}%`;
-      const decs = [];
-      for (let ri = 0; ri < regList.length; ri++) {
-        const rgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[ri].frac);
-        const dRes = await window.EASSDecoderEngine.decodeCrop256(rgb, window.ort, "");
-        decs.push(dRes);
-        const sScore = dRes.zSync + 0.65 * (dRes.absMargin || 0.0);
-        if (sScore > bestSingleScore) {
-          bestSingleScore = sScore;
-          bestSingleScaleIdx = si;
-          bestSingleCenter = regList[ri].frac;
-          bestSingleTag = regList[ri].tag;
-        }
-      }
-      for (let a = 0; a < regList.length; a++) {
-        for (let b = a + 1; b < regList.length; b++) {
-          if (Math.min(decs[a].zSync, decs[b].zSync) < 2.45) continue;
-          const coh = window.EASSDecoderEngine.cosineLogits(decs[a].logits, decs[b].logits);
-          const pairScore = 0.5 * (decs[a].zSync + decs[b].zSync) + 2.8 * coh + 0.35 * ((decs[a].absMargin || 0.0) + (decs[b].absMargin || 0.0));
-          if (pairScore > bestPairScore) {
-            bestPairScore = pairScore;
-            bestPairCoh = coh;
-            bestPairScaleIdx = si;
-            bestPairCenters = [regList[a].frac, regList[b].frac];
-            bestPairTags = [regList[a].tag, regList[b].tag];
-          }
-        }
-      }
-      await new Promise(r => setTimeout(r, 0));
-    }
-
-    // Use Dual-Region Coherent Voting when >=2 regions genuinely share the watermark (bestPairCoh >= 0.42);
-    // fall back to Single Highest-Lock Region for non-fullscreen single-pane window recordings!
-    const useDualRegions = (bestPairCoh >= 0.42) && (bestPairScore >= bestSingleScore - 0.35);
-    const bestScaleIdx = useDualRegions ? bestPairScaleIdx : bestSingleScaleIdx;
-    const activeCenters = useDualRegions ? bestPairCenters : [bestSingleCenter];
-    const activeTagStr = useDualRegions ? `${bestPairTags[0]}+${bestPairTags[1]}` : bestSingleTag;
-
-    // Step 2: Dynamic Zoom-Tracking Keyframe Blind Decoding across the full video duration!
     const frameTimeline = [];
     const zHist = [];
     const bitsHist = [];
-    let curScaleIdx = bestScaleIdx;
-    let bestCfg = { ...scalePyramid[curScaleIdx], label: `${scalePyramid[curScaleIdx].sc}p ${activeTagStr}` };
+    const weightHist = [];
+    let bestCfg = { sc: scalePyramid[0].sc, label: scalePyramid[0].label };
 
+    // True Per-Frame Self-Contained Multi-Scale Blind Synchronizer (no cross-timestamp mismatch, no +-1 scale trap!)
     for (let i = 0; i < nProbes; i++) {
       const tSec = ((i + 0.5) / nProbes) * dur;
       await seekVideoTo(srcVideo, tSec);
 
-      const neighborIdxs = [curScaleIdx];
-      if (curScaleIdx > 0) neighborIdxs.push(curScaleIdx - 1);
-      if (curScaleIdx + 1 < scalePyramid.length) neighborIdxs.push(curScaleIdx + 1);
+      // 1. Locate dense interior text/code blocks ON THIS EXACT FRAME `tSec`!
+      const frameCenters = window.EASSDecoderEngine.findBestTextCenters(srcVideo, vw, vh, findTmpCanvas);
+      const regList = frameCenters.slice(0, 3).map(c => ({ frac: [c.fx, c.fy], tag: c.tag }));
 
-      let winIdx = curScaleIdx;
-      let winProbeZ = -1e9;
-      for (const nIdx of neighborIdxs) {
-        const sp = scalePyramid[nIdx];
-        const candRgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, activeCenters[0]);
-        const pr = await window.EASSDecoderEngine.probeScaleLock256(candRgb, window.ort, "");
-        if (pr.rawZSync > winProbeZ) {
-          winProbeZ = pr.rawZSync;
-          winIdx = nIdx;
+      // 2. Fast Whitener+2D-FFT Z-probe across ALL scales on this frame's top-2 separated text blocks
+      const probeRanks = [];
+      for (let si = 0; si < scalePyramid.length; si++) {
+        const sp = scalePyramid[si];
+        const rgb0 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[0].frac);
+        const pr0 = await window.EASSDecoderEngine.probeScaleLock256(rgb0, window.ort, "");
+        let zRank = pr0.rawZSync;
+        if (regList.length > 1) {
+          const rgb1 = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[1].frac);
+          const pr1 = await window.EASSDecoderEngine.probeScaleLock256(rgb1, window.ort, "");
+          const zMax = Math.max(pr0.rawZSync, pr1.rawZSync);
+          const zMin = Math.min(pr0.rawZSync, pr1.rawZSync);
+          zRank = 0.68 * zMax + 0.32 * zMin;
+        }
+        probeRanks.push({ idx: si, zRank });
+      }
+      probeRanks.sort((a, b) => b.zRank - a.zRank);
+      const frameShortlist = probeRanks.slice(0, Math.min(3, probeRanks.length)).map(x => x.idx);
+
+      // 3. Full Cross-Region Coherence & Single-Pane High-Lock evaluation on this frame's top-3 candidate scales!
+      let winPairDecs = null;
+      let winPairScore = -1e9;
+      let winPairCoh = -1.0;
+      let winPairLabel = "";
+
+      let winSingleDec = null;
+      let winSingleScore = -1e9;
+      let winSingleLabel = "";
+
+      for (const si of frameShortlist) {
+        const sp = scalePyramid[si];
+        const decs = [];
+        for (let ri = 0; ri < regList.length; ri++) {
+          const rgb = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, regList[ri].frac);
+          const dRes = await window.EASSDecoderEngine.decodeCrop256(rgb, window.ort, "");
+          decs.push(dRes);
+          const sScore = dRes.zSync + 0.60 * (dRes.absMargin || 0.0);
+          if (sScore > winSingleScore) {
+            winSingleScore = sScore;
+            winSingleDec = dRes;
+            winSingleLabel = `${sp.sc}p ${regList[ri].tag}`;
+          }
+        }
+        for (let a = 0; a < decs.length; a++) {
+          for (let b = a + 1; b < decs.length; b++) {
+            if (Math.min(decs[a].zSync, decs[b].zSync) < 2.40) continue;
+            const coh = window.EASSDecoderEngine.cosineLogits(decs[a].logits, decs[b].logits);
+            const pScore = 0.5 * (decs[a].zSync + decs[b].zSync) + 2.8 * coh + 0.35 * ((decs[a].absMargin || 0.0) + (decs[b].absMargin || 0.0));
+            if (pScore > winPairScore) {
+              winPairScore = pScore;
+              winPairCoh = coh;
+              winPairDecs = [decs[a], decs[b]];
+              winPairLabel = `${sp.sc}p ${regList[a].tag}+${regList[b].tag}`;
+            }
+          }
         }
       }
-      curScaleIdx = winIdx;
-      const sp = scalePyramid[curScaleIdx];
-      bestCfg = { ...sp, label: `${sp.sc}p ${activeTagStr}` };
 
-      const frameDecs = [];
-      for (const cFrac of activeCenters) {
-        const rgbSub = window.EASSDecoderEngine.grabScaledCenterCrop256(srcVideo, vw, vh, sp.sc, offCropCanvas, true, cFrac);
-        frameDecs.push(await window.EASSDecoderEngine.decodeCrop256(rgbSub, window.ort, ""));
-      }
+      const useDual = (winPairDecs !== null) && (winPairCoh >= 0.40) && (winPairScore >= winSingleScore - 0.35);
+      const chosenDecs = useDual ? winPairDecs : [winSingleDec];
+      bestCfg = { sc: 0, label: useDual ? winPairLabel : winSingleLabel };
 
-      let dec = frameDecs[0];
-      for (const dSub of frameDecs) {
-        const w = Math.max(0.02, Math.pow(Math.max(0.0, dSub.zSync - 1.85), 2.2));
+      let dec = chosenDecs[0];
+      for (const dSub of chosenDecs) {
+        const cohBoost = useDual ? (1.0 + 0.65 * Math.max(0.0, winPairCoh)) : 1.0;
+        const w = cohBoost * Math.max(0.03, Math.pow(Math.max(0.0, dSub.zSync - 1.85), 2.2));
         for (let b = 0; b < 32; b++) cumLogits[b] += w * dSub.logits[b];
         if (dSub.zSync > bestZGlobal) bestZGlobal = dSub.zSync;
         if (dSub.zSync > dec.zSync) dec = dSub;
         zHist.push(dSub.zSync);
         bitsHist.push(window.EASSDecoderEngine.logitsToRawBits(dSub.logits));
+        weightHist.push(w);
       }
-      const curVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits);
+
+      const curVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits, weightHist);
       const curInfo = updateDecodedBannerUI(cumLogits, Math.max(bestZGlobal, dec.zSync), bestCfg.label, dec.specRgba80, dec.rectRgba256, curVerdict);
 
       const scSnap = document.createElement("canvas");
@@ -1022,6 +1025,7 @@ async function startVideoBlindDecodeAndRender() {
       frameTimeline.push({
         tSec,
         zSync: dec.zSync,
+        scaleName: bestCfg.label,
         specCanvas: scSnap,
         rectCanvas: rcSnap,
       });
@@ -1038,16 +1042,16 @@ async function startVideoBlindDecodeAndRender() {
         rectCanvas: rcSnap,
       });
 
-      const pct = 28 + Math.round(((i + 1) / nProbes) * 37);
+      const pct = 6 + Math.round(((i + 1) / nProbes) * 59);
       pBar.style.width = `${pct}%`;
       const statusFrag = curVerdict.isLocked
-        ? `当前锁定结果：<strong>"${curInfo.ascii}" (${curInfo.hex})</strong>`
-        : `正在检验晶格一致性 (${curVerdict.consistencyPct.toFixed(1)}%)`;
-      pTxt.innerHTML = `阶段 2/3：正在盲解码第 <strong>${i + 1}/${nProbes}</strong> 个采样帧 — ${statusFrag}`;
+        ? `已锁定水印：<strong>"${curInfo.ascii}" (${curInfo.hex})</strong> [${bestCfg.label}]`
+        : `正在逐帧全尺度盲同步 (${curVerdict.consistencyPct.toFixed(1)}%, ${bestCfg.label})`;
+      pTxt.innerHTML = `阶段 1–2/3：已完成第 <strong>${i + 1}/${nProbes}</strong> 帧独立全尺度盲解码 — ${statusFrag}`;
       await new Promise(r => setTimeout(r, 0));
     }
 
-    const finalVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits);
+    const finalVerdict = window.EASSDecoderEngine.computeLockVerdict(zHist, bitsHist, cumLogits, weightHist);
     const finalInfo = updateDecodedBannerUI(cumLogits, bestZGlobal, bestCfg.label, null, null, finalVerdict);
 
     // Step 3: Record Full Annotated Result Video with Top-Left Embedded Info Overlay!
